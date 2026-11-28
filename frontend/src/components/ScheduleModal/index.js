@@ -23,8 +23,9 @@ import { FormControl, FormControlLabel, Switch } from "@material-ui/core";
 import Autocomplete from "@material-ui/lab/Autocomplete";
 import moment from "moment";
 import { AuthContext } from "../../context/Auth/AuthContext";
-import { isArray, capitalize } from "lodash";
+import { capitalize } from "lodash";
 import { timeZonesNames } from "@vvo/tzdb";
+import { ContactSelect } from "../ContactSelect";
 
 const ALL_TIMEZONES = timeZonesNames.map(tz => ({
   value: tz,
@@ -68,6 +69,14 @@ const ScheduleSchema = Yup.object().shape({
   saveMessage: Yup.bool()
 });
 
+const createInitialState = () => ({
+  body: "",
+  contactId: "",
+  sendAt: moment().add(1, "hour").format("YYYY-MM-DDTHH:mm"),
+  sentAt: "",
+  saveMessage: false
+});
+
 const ScheduleModal = ({
   open,
   onClose,
@@ -80,74 +89,62 @@ const ScheduleModal = ({
   const history = useHistory();
   const { user } = useContext(AuthContext);
 
-  const initialState = {
-    body: "",
-    contactId: "",
-    sendAt: moment().add(1, "hour").format("YYYY-MM-DDTHH:mm"),
-    sentAt: "",
-    saveMessage: false
-  };
-
-  const initialContact = {
-    id: "",
-    name: ""
-  };
-
-  const [schedule, setSchedule] = useState(initialState);
-  const [currentContact, setCurrentContact] = useState(initialContact);
-  const [contacts, setContacts] = useState([initialContact]);
+  const [schedule, setSchedule] = useState(createInitialState);
+  const [currentContact, setCurrentContact] = useState(null);
+  const [loadingSchedule, setLoadingSchedule] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [timezone, setTimezone] = useState(
     Intl.DateTimeFormat().resolvedOptions().timeZone
   );
 
   useEffect(() => {
-    if (contactId && contacts.length) {
-      const contact = contacts.find(c => c.id === contactId);
-      if (contact) {
-        setCurrentContact(contact);
-      }
-    }
-  }, [contactId, contacts]);
+    if (!open) return;
+    let active = true;
+    setLoadFailed(false);
+    setCurrentContact(null);
+    setSchedule(createInitialState());
 
-  useEffect(() => {
-    const { companyId } = user;
-    if (open) {
+    const load = async () => {
+      if (!scheduleId && !contactId) {
+        setLoadingSchedule(false);
+        return;
+      }
+      setLoadingSchedule(true);
       try {
-        (async () => {
-          const { data: contactList } = await api.get("/contacts/list", {
-            params: { companyId: companyId }
-          });
-          let customList = contactList.map(c => ({ id: c.id, name: c.name }));
-          if (isArray(customList)) {
-            setContacts([{ id: "", name: "" }, ...customList]);
-          }
-          if (contactId) {
-            setSchedule(prevState => {
-              return { ...prevState, contactId };
-            });
-          }
-
-          if (!scheduleId) return;
-
+        if (scheduleId) {
           const { data } = await api.get(`/schedules/${scheduleId}`);
-          setSchedule(prevState => {
-            return {
-              ...prevState,
-              ...data,
-              sendAt: moment(data.sendAt).format("YYYY-MM-DDTHH:mm")
-            };
-          });
+          if (!active) return;
+          setSchedule(prevState => ({
+            ...prevState,
+            ...data,
+            sendAt: moment(data.sendAt).format("YYYY-MM-DDTHH:mm")
+          }));
           setCurrentContact(data.contact);
-        })();
+        } else {
+          const { data } = await api.get(`/contacts/${contactId}`);
+          if (!active) return;
+          setCurrentContact(data);
+          setSchedule(prevState => ({ ...prevState, contactId: data.id }));
+        }
       } catch (err) {
-        toastError(err);
+        if (active) {
+          setLoadFailed(true);
+          toastError(err);
+        }
+      } finally {
+        if (active) setLoadingSchedule(false);
       }
-    }
-  }, [scheduleId, contactId, open, user]);
+    };
+    load();
+    return () => {
+      active = false;
+    };
+  }, [scheduleId, contactId, open]);
 
   const handleClose = () => {
     onClose();
-    setSchedule(initialState);
+    setSchedule(createInitialState());
+    setCurrentContact(null);
     setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone);
   };
 
@@ -243,8 +240,8 @@ const ScheduleModal = ({
     } catch (err) {
       toastError(err);
     }
-    setCurrentContact(initialContact);
-    setSchedule(initialState);
+    setCurrentContact(null);
+    setSchedule(createInitialState());
     handleClose();
   };
 
@@ -278,28 +275,16 @@ const ScheduleModal = ({
               <DialogContent dividers>
                 <div className={classes.multFieldLine}>
                   <FormControl fullWidth>
-                    <Autocomplete
-                      fullWidth
-                      value={currentContact}
-                      options={contacts}
-                      onChange={(e, contact) => {
-                        const contactId = contact ? contact.id : "";
-                        setFieldValue("contactId", contactId);
-                        setCurrentContact(contact ? contact : initialContact);
-                      }}
-                      getOptionLabel={option => option.name}
-                      getOptionSelected={(option, value) => {
-                        return value.id === option.id;
-                      }}
-                      renderInput={params => (
-                        <TextField
-                          variant="outlined"
-                          margin="dense"
-                          {...params}
-                          placeholder="Contato"
-                        />
-                      )}
-                    />
+                    {open && (
+                      <ContactSelect
+                        selectedContact={currentContact}
+                        disabled={loadingSchedule || loadFailed}
+                        onSelected={(id, contact) => {
+                          setFieldValue("contactId", id || "");
+                          setCurrentContact(contact);
+                        }}
+                      />
+                    )}
                   </FormControl>
                 </div>
                 <div className={classes.multFieldLine}>
@@ -369,7 +354,8 @@ const ScheduleModal = ({
                     margin="dense"
                     as={TextField}
                     name="body"
-                    rows={9}
+                    minRows={9}
+                    maxRows={9}
                     multiline={true}
                     label={i18n.t("scheduleModal.form.body")}
                     error={touched.body && Boolean(errors.body)}
@@ -391,7 +377,7 @@ const ScheduleModal = ({
                   <Button
                     type="submit"
                     color="primary"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || loadingSchedule || loadFailed}
                     variant="contained"
                     className={classes.btnWrapper}
                   >

@@ -20,11 +20,15 @@ export function ContactSelect({
   allowCreate = false,
   onCreateContact,
   excludeId,
-  margin
+  margin,
+  selectedContact,
+  disabled = false
 }) {
   const [contacts, setContacts] = useState([]);
   const [searchParam, setSearchParam] = useState("");
-  const [selected, setSelected] = useState(null);
+  const [internalSelected, setInternalSelected] = useState(null);
+  const selected =
+    selectedContact === undefined ? internalSelected : selectedContact;
   const [pagination, setPagination] = useState(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -132,15 +136,17 @@ export function ContactSelect({
   const handleChange = (event, value) => {
     if (value && value.inputValue && allowCreate && onCreateContact) {
       onCreateContact(value.inputValue);
-      setSelected(null);
+      setInternalSelected(null);
     } else {
-      setSelected(value);
-      onSelected(value ? value.id : null);
+      setInternalSelected(value);
+      onSelected(value ? value.id : null, value);
     }
   };
 
   const filterOptions = (options, params) => {
-    const filtered = [...options];
+    const filtered = options.filter(option =>
+      contacts.some(contact => contact.id === option.id)
+    );
     if (
       allowCreate &&
       params.inputValue !== "" &&
@@ -167,8 +173,14 @@ export function ContactSelect({
   return (
     <Autocomplete
       size="small"
-      options={contacts}
+      disabled={disabled}
+      options={
+        selected && !contacts.some(contact => contact.id === selected.id)
+          ? [...contacts, selected]
+          : contacts
+      }
       value={selected}
+      getOptionSelected={(option, value) => option.id === value.id}
       onChange={handleChange}
       filterOptions={filterOptions}
       noOptionsText=""

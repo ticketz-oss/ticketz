@@ -147,3 +147,27 @@ test("reports a failed automatic page without retrying indefinitely", async () =
   expect(api.get).toHaveBeenCalledTimes(2);
   expect(screen.getByText("Contact 1 - 1")).toBeInTheDocument();
 });
+
+test("supports preselected contacts and notifies the parent on change", async () => {
+  const onSelected = jest.fn();
+  api.get.mockResolvedValue({
+    data: { contacts: [contact(2)], hasMore: false }
+  });
+  const { rerender } = render(
+    <ContactSelect selectedContact={contact(1)} onSelected={onSelected} />
+  );
+  const input = screen.getByRole("textbox");
+  expect(input).toHaveValue("Contact 1 - 1");
+
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "22" } });
+  fireEvent.click(await screen.findByText("Contact 2 - 2"));
+  expect(onSelected).toHaveBeenCalledWith(2, contact(2));
+
+  rerender(
+    <ContactSelect selectedContact={contact(2)} onSelected={onSelected} />
+  );
+  expect(input).toHaveValue("Contact 2 - 2");
+  fireEvent.click(screen.getByTitle("Clear"));
+  expect(onSelected).toHaveBeenLastCalledWith(null, null);
+});
