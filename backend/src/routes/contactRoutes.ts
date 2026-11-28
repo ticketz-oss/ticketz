@@ -36,14 +36,7 @@ contactRoutes.get(
 contactRoutes.get("/contacts", apiTokenAuth, isAuth, ContactController.index);
 
 contactRoutes.get(
-  "/contacts/list",
-  apiTokenAuth,
-  isAuth,
-  ContactController.list
-);
-
-contactRoutes.get(
-  "/contacts/:contactId",
+  "/contacts/:contactId(\\d+)",
   apiTokenAuth,
   isAuth,
   ContactController.show
