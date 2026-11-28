@@ -43,8 +43,11 @@ const ListContactsService = async ({
             Sequelize.fn("UNACCENT", Sequelize.col("Contact.name"))
           ),
           {
-            [Op.like]: Sequelize.literal(
-              `'%' || UNACCENT('${normalizedSearchParam}') || '%'`
+            [Op.like]: Sequelize.fn(
+              "concat",
+              "%",
+              Sequelize.fn("UNACCENT", normalizedSearchParam),
+              "%"
             )
           }
         )
