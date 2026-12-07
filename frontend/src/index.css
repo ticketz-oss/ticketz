@@ -84,20 +84,15 @@ img, video, audio, svg {
 /* Quoted message jump & flash animation */
 @keyframes quoteFlash {
   0% {
-    background-color: rgba(37, 211, 102, 0.45);
-    transform: scale(1.02);
-  }
-  50% {
-    background-color: rgba(37, 211, 102, 0.2);
+    background-color: rgba(37, 211, 102, 0.35);
   }
   100% {
     background-color: transparent;
-    transform: scale(1);
   }
 }
 
 .highlight-quote-flash {
-  animation: quoteFlash 1.6s ease-out;
+  animation: quoteFlash 0.65s ease-out;
   border-radius: 8px;
 }
 

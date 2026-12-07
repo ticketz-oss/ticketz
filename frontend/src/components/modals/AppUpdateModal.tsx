@@ -14,6 +14,7 @@ import {
   startAppUpdate,
   checkCanInstallPackages,
   openInstallSettings,
+  resolveDownloadUrl,
 } from "../../services/appUpdateService";
 import type { VersionInfo } from "../../services/appUpdateService";
 import type { DownloadProgress } from "../../services/appUpdatePlugin";
@@ -283,7 +284,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                   Tentar Novamente
                 </button>
                 <a
-                  href={updateInfo.apkUrl}
+                  href={resolveDownloadUrl(updateInfo.apkUrl)}
                   target="_blank"
                   rel="noreferrer"
                   className="px-3 py-2 bg-gray-200 dark:bg-[#2a3942] text-xs font-semibold rounded-lg hover:bg-gray-300 transition flex items-center gap-1 cursor-pointer"

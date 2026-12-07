@@ -70,6 +70,12 @@ const joinTicketChannel = async (
     socket.join(ticketId);
   }
   logger.debug(`joinChatbox[${c}]: Channel: ${ticketId} by user ${user.id}`);
+  try {
+    const psFn = decoupledDriverServices.getFunction("presenceSubscribe");
+    if (psFn) psFn(user, { ticketId });
+  } catch {
+    // ignore presence subscribe failure
+  }
 };
 
 const notifyOnlineChange = (companyId: number, userId: number, online) => {

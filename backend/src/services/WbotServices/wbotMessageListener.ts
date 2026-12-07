@@ -17,7 +17,8 @@ import {
   WAGenericMediaMessage,
   WALocationMessage,
   WAMessageStatus,
-  WAMessageKey
+  WAMessageKey,
+  normalizeMessageContent
 } from "libzapitu-rf";
 import { Mutex } from "async-mutex";
 import { Op } from "sequelize";
@@ -57,6 +58,12 @@ import Setting from "../../models/Setting";
 import { debounce } from "../../helpers/Debounce";
 import { getMessageFileOptions, MediaInfo } from "./SendWhatsAppMedia";
 import { makeRandomId } from "../../helpers/MakeRandomId";
+import {
+  getOsPhotoConfig,
+  initOsPhotoListener,
+  isAllowedOsPhotosGroup,
+  processGroupMessageForOsPhotos
+} from "../OsPhotoImportService";
 import CheckSettings, { GetCompanySetting } from "../../helpers/CheckSettings";
 import Whatsapp from "../../models/Whatsapp";
 import { SimpleObjectCache } from "../../helpers/simpleObjectCache";
@@ -99,6 +106,26 @@ const outOfHoursCache = new SimpleObjectCache<boolean>(1000 * 60 * 5, logger);
 
 const getTypeMessage = (msg: proto.IWebMessageInfo): string => {
   return getContentType(msg.message);
+};
+
+export const isViewOnceMsg = (msg: proto.IWebMessageInfo): boolean => {
+  const m = msg?.message as Record<string, any> | undefined;
+  if (!m) return false;
+  return Boolean(
+    m.viewOnceMessage ||
+      m.viewOnceMessageV2 ||
+      m.viewOnceMessageV2Extension ||
+      m.imageMessage?.viewOnce ||
+      m.videoMessage?.viewOnce ||
+      m.audioMessage?.viewOnce ||
+      m.viewOnceMessage?.message?.imageMessage?.viewOnce ||
+      m.viewOnceMessage?.message?.videoMessage?.viewOnce ||
+      m.viewOnceMessage?.message?.audioMessage?.viewOnce ||
+      m.viewOnceMessageV2?.message?.imageMessage?.viewOnce ||
+      m.viewOnceMessageV2?.message?.videoMessage?.viewOnce ||
+      m.viewOnceMessageV2?.message?.audioMessage?.viewOnce ||
+      m.viewOnceMessageV2Extension?.message?.audioMessage?.viewOnce
+  );
 };
 
 const msgLocationBody = (locationMessage: WALocationMessage) => {
@@ -185,53 +212,76 @@ export const getBodyMessage = async (msg: proto.IMessage): Promise<string> => {
       return "";
     }
 
-    const type = getContentType(msg);
+    const unpackedMsg = (normalizeMessageContent(msg) || msg) as Record<string, any>;
+    const type = getContentType(unpackedMsg as proto.IMessage);
+    const rawMsg = msg as Record<string, any>;
 
     const types = {
-      conversation: msg?.conversation,
+      conversation: unpackedMsg?.conversation,
       editedMessage:
-        msg?.editedMessage?.message?.protocolMessage?.editedMessage
+        unpackedMsg?.editedMessage?.message?.protocolMessage?.editedMessage
           ?.conversation,
-      imageMessage: msg?.imageMessage?.caption,
-      videoMessage: msg?.videoMessage?.caption,
-      extendedTextMessage: msg?.extendedTextMessage?.text,
-      buttonsMessage: msg?.buttonsMessage?.contentText,
-      listMessage: msg?.listMessage?.description,
+      imageMessage: unpackedMsg?.imageMessage?.caption,
+      videoMessage: unpackedMsg?.videoMessage?.caption,
+      extendedTextMessage: unpackedMsg?.extendedTextMessage?.text,
+      buttonsMessage: unpackedMsg?.buttonsMessage?.contentText,
+      listMessage: unpackedMsg?.listMessage?.description,
       templateMessage:
-        msg?.templateMessage && getBodyFromTemplateMessage(msg.templateMessage),
-      buttonsResponseMessage: msg?.buttonsResponseMessage?.selectedButtonId,
-      templateButtonReplyMessage: msg?.templateButtonReplyMessage?.selectedId,
+        unpackedMsg?.templateMessage &&
+        getBodyFromTemplateMessage(unpackedMsg.templateMessage),
+      buttonsResponseMessage: unpackedMsg?.buttonsResponseMessage?.selectedButtonId,
+      templateButtonReplyMessage:
+        unpackedMsg?.templateButtonReplyMessage?.selectedId,
       messageContextInfo:
-        msg?.buttonsResponseMessage?.selectedButtonId ||
-        msg?.listResponseMessage?.title,
+        unpackedMsg?.buttonsResponseMessage?.selectedButtonId ||
+        unpackedMsg?.listResponseMessage?.title,
+      viewOnceMessage:
+        rawMsg?.viewOnceMessage?.message?.imageMessage?.caption ||
+        rawMsg?.viewOnceMessage?.message?.videoMessage?.caption ||
+        "",
       viewOnceMessageV2:
-        msg?.viewOnceMessageV2?.message?.imageMessage?.caption || "",
+        rawMsg?.viewOnceMessageV2?.message?.imageMessage?.caption ||
+        rawMsg?.viewOnceMessageV2?.message?.videoMessage?.caption ||
+        "",
+      viewOnceMessageV2Extension:
+        rawMsg?.viewOnceMessageV2Extension?.message?.imageMessage?.caption ||
+        rawMsg?.viewOnceMessageV2Extension?.message?.videoMessage?.caption ||
+        "",
       stickerMessage: "sticker",
       contactMessage:
-        msg?.contactMessage?.vcard &&
+        unpackedMsg?.contactMessage?.vcard &&
         JSON.stringify({
           ticketzvCard: [
             {
-              displayName: msg.contactMessage.displayName,
-              vcard: msg.contactMessage.vcard
+              displayName: unpackedMsg.contactMessage.displayName,
+              vcard: unpackedMsg.contactMessage.vcard
             }
           ]
         }),
       contactsArrayMessage:
-        msg?.contactsArrayMessage &&
+        unpackedMsg?.contactsArrayMessage &&
         JSON.stringify({
-          ticketzvCard: msg.contactsArrayMessage.contacts
+          ticketzvCard: unpackedMsg.contactsArrayMessage.contacts
         }),
-      locationMessage: msgLocationBody(msg?.locationMessage),
-      liveLocationMessage: `Latitude: ${msg?.liveLocationMessage?.degreesLatitude} - Longitude: ${msg?.liveLocationMessage?.degreesLongitude}`,
-      documentMessage: msg?.documentMessage?.caption,
+      locationMessage: msgLocationBody(unpackedMsg?.locationMessage),
+      liveLocationMessage: `Latitude: ${unpackedMsg?.liveLocationMessage?.degreesLatitude} - Longitude: ${unpackedMsg?.liveLocationMessage?.degreesLongitude}`,
+      documentMessage: unpackedMsg?.documentMessage?.caption,
       documentWithCaptionMessage:
-        msg?.documentWithCaptionMessage?.message?.documentMessage?.caption,
+        unpackedMsg?.documentWithCaptionMessage?.message?.documentMessage
+          ?.caption,
       audioMessage: "🔊",
       listResponseMessage:
-        msg?.listResponseMessage?.singleSelectReply?.selectedRowId,
-      reactionMessage: msg?.reactionMessage?.text || "reaction",
-      interactiveMessage: msg?.interactiveMessage?.body?.text || ""
+        unpackedMsg?.listResponseMessage?.singleSelectReply?.selectedRowId,
+      reactionMessage: unpackedMsg?.reactionMessage?.text || "reaction",
+      interactiveMessage: unpackedMsg?.interactiveMessage?.body?.text || "",
+      albumMessage: (() => {
+        const imgCount = unpackedMsg?.albumMessage?.expectedImageCount || 0;
+        const vidCount = unpackedMsg?.albumMessage?.expectedVideoCount || 0;
+        const total = imgCount + vidCount;
+        return total > 0
+          ? `🖼️ Álbum (${total} mídias)`
+          : "🖼️ Álbum de mídias";
+      })()
     };
 
     const objKey = Object.keys(types).find(key => key === type);
@@ -328,14 +378,12 @@ const getContactMessage = async (msg: WAMessage, wbot: Session) => {
 };
 
 const getUnpackedMessage = (msg: proto.IWebMessageInfo) => {
+  const normalized = normalizeMessageContent(msg.message);
   return (
-    msg.message?.documentWithCaptionMessage?.message ||
-    msg.message?.ephemeralMessage?.message ||
-    msg.message?.viewOnceMessage?.message ||
-    msg.message?.viewOnceMessageV2?.message ||
-    msg.message?.ephemeralMessage?.message ||
-    msg.message?.interactiveMessage?.header ||
-    msg.message?.highlyStructuredMessage?.hydratedHsm?.hydratedTemplate ||
+    normalized?.documentWithCaptionMessage?.message ||
+    normalized?.interactiveMessage?.header ||
+    normalized?.highlyStructuredMessage?.hydratedHsm?.hydratedTemplate ||
+    normalized ||
     msg.message
   );
 };
@@ -367,13 +415,14 @@ const downloadStream = async (stream: Transform): Promise<Buffer> => {
   const LARGE_FILE_SIZE = 1024 * 1024; // 1 MiB
 
   const throttle = new Throttle({ rate: MAX_SPEED });
-  let buffer = Buffer.from([]);
+  const chunks: Uint8Array[] = [];
   let totalSize = 0;
 
   try {
     // eslint-disable-next-line no-restricted-syntax
     for await (const chunk of stream.pipe(throttle)) {
-      buffer = Buffer.concat([buffer, chunk]);
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      chunks.push(buf as unknown as Uint8Array);
       totalSize += chunk.length;
 
       if (totalSize > LARGE_FILE_SIZE) {
@@ -386,7 +435,7 @@ const downloadStream = async (stream: Transform): Promise<Buffer> => {
     throw new Error("ERR_WAPP_DOWNLOAD_MEDIA");
   }
 
-  return buffer;
+  return Buffer.concat(chunks);
 };
 
 type ThumbnailMessage = {
@@ -449,6 +498,9 @@ const downloadThumbnail = async ({
 export const normalizeMediaType = (
   mimetype: string
 ): "audio" | "video" | "image" | "document" => {
+  if (!mimetype || typeof mimetype !== "string") {
+    return "image";
+  }
   const types = ["audio", "video", "image", "document"];
   const type = mimetype.split("/")[0];
 
@@ -469,6 +521,14 @@ const downloadMedia = async (
 
   if (!message) {
     return null;
+  }
+
+  if (!message.mediaKey && !message.directPath && !message.url) {
+    return null;
+  }
+
+  if (!message.mimetype) {
+    message.mimetype = "image/jpeg";
   }
 
   const fileLimit = parseInt(await CheckSettings("downloadLimit", "15"), 10);
@@ -591,7 +651,9 @@ const storeQuotedMessage = async (
     });
   }
 
-  const mediaType = media?.mimetype.split("/")[0];
+  const mediaType =
+    media?.mimetype.split("/")[0] ||
+    (quotedMsg?.albumMessage ? "album" : undefined);
 
   const messageData = {
     id: `${quotedId}-${ticket.id}`,
@@ -641,6 +703,84 @@ const verifyQuotedMessage = async (
   return dbQuotedMsg;
 };
 
+const getWAMessageDate = (msg: proto.IWebMessageInfo): Date => {
+  const fallback = new Date();
+  const rawTs = (msg as any)?.messageTimestamp;
+  if (rawTs === undefined || rawTs === null) {
+    return fallback;
+  }
+
+  let num: number | undefined;
+  if (typeof rawTs === "number") {
+    num = rawTs;
+  } else if (typeof rawTs === "string") {
+    num = Number(rawTs);
+  } else if (typeof rawTs === "object") {
+    if (typeof rawTs.toNumber === "function") {
+      num = rawTs.toNumber();
+    } else if (typeof rawTs.low === "number") {
+      num =
+        (rawTs.low >>> 0) +
+        (typeof rawTs.high === "number" ? rawTs.high * 4294967296 : 0);
+    }
+  }
+
+  if (!Number.isFinite(num) || !num || num <= 0) {
+    return fallback;
+  }
+
+  const ms = num > 1e12 ? num : num * 1000;
+  if (ms < 1577836800000 || ms > Date.now() + 10 * 60 * 1000) {
+    return fallback;
+  }
+  return new Date(ms);
+};
+
+const updateTicketLastMessageWithDate = async (
+  ticket: Ticket,
+  lastMessage: string,
+  msgDate: Date
+): Promise<void> => {
+  const msgMs = msgDate instanceof Date ? msgDate.getTime() : Date.now();
+  const latestMsg = await Message.findOne({
+    where: { ticketId: ticket.id, companyId: ticket.companyId },
+    attributes: ["createdAt"],
+    order: [["createdAt", "DESC"]]
+  });
+  const latestMs = latestMsg?.createdAt
+    ? new Date(latestMsg.createdAt).getTime()
+    : 0;
+
+  if (latestMs > msgMs + 1000) {
+    const ticketUpdatedMs = ticket?.updatedAt
+      ? new Date(ticket.updatedAt).getTime()
+      : 0;
+    if (ticketUpdatedMs > latestMs + 5000) {
+      await ticket.sequelize.query(
+        'UPDATE "Tickets" SET "updatedAt" = :updatedAt WHERE id = :id',
+        { replacements: { updatedAt: new Date(latestMs), id: ticket.id } }
+      );
+      ticket.setDataValue("updatedAt", new Date(latestMs));
+    }
+    return;
+  }
+
+  const cleanLastMessage = String(lastMessage || "").substring(0, 255);
+  const targetDate = new Date(msgMs);
+  await ticket.sequelize.query(
+    'UPDATE "Tickets" SET "lastMessage" = :lastMessage, "updatedAt" = :updatedAt WHERE id = :id',
+    {
+      replacements: {
+        lastMessage: cleanLastMessage,
+        updatedAt: targetDate,
+        id: ticket.id
+      }
+    }
+  );
+  ticket.setDataValue("lastMessage", cleanLastMessage);
+  ticket.setDataValue("updatedAt", targetDate);
+};
+
 /**
  * @description: call UpdateTicketService to update ticket status, if ticketData have a queue id it will not run the chatbot
  * @params {Ticket} ticket - ticket to be updated
@@ -670,6 +810,7 @@ type VerifyMediaMessageOptions = VerifyMessageOptions & {
   messageMedia?: WAGenericMediaMessage | null;
   mediaInfo?: MediaInfo | null;
   wbot?: Session | null;
+  isViewOnce?: boolean;
 };
 
 export const verifyMediaMessage = async (
@@ -681,26 +822,37 @@ export const verifyMediaMessage = async (
     messageMedia,
     userId,
     mediaInfo,
-    skipWebsocket
+    skipWebsocket,
+    isViewOnce: isViewOnceOption
   }: VerifyMediaMessageOptions = {}
 ): Promise<Message> => {
+  const isViewOnce = Boolean(
+    isViewOnceOption || isViewOnceMsg(msg) || mediaInfo?.isViewOnce
+  );
   const io = getIO();
   const quotedMsg = await verifyQuotedMessage(msg, ticket, wbot);
 
   const thumbnailMsg = messageMedia || msg?.message?.extendedTextMessage;
   const thumbnailMedia =
     thumbnailMsg && (await downloadThumbnail(thumbnailMsg));
-  const media =
-    !mediaInfo &&
-    (await downloadMedia(
-      getUnpackedMessage(msg),
-      wbot,
-      ticket,
-      msg.key?.fromMe
-    ));
+  let media = null;
+  try {
+    if (!mediaInfo) {
+      media = await downloadMedia(
+        getUnpackedMessage(msg),
+        wbot,
+        ticket,
+        msg.key?.fromMe
+      );
+    }
+  } catch (e) {
+    logger.warn({ err: e }, "Failed to download media in verifyMediaMessage");
+  }
 
   if (!mediaInfo && !media && !thumbnailMedia) {
-    throw new Error("ERR_WAPP_DOWNLOAD_MEDIA");
+    if (!isViewOnce) {
+      throw new Error("ERR_WAPP_DOWNLOAD_MEDIA");
+    }
   }
 
   let mediaUrl = mediaInfo?.mediaUrl || null;
@@ -715,11 +867,14 @@ export const verifyMediaMessage = async (
     });
   }
 
-  const mimetype = mediaInfo?.mimetype || media?.mimetype || "";
-  const mediaType = mimetype.split("/")[0];
+  const mimetype =
+    mediaInfo?.mimetype || media?.mimetype || (isViewOnce ? "image/jpeg" : "");
+  const mediaType = mimetype ? mimetype.split("/")[0] : "image";
   const filename = mediaInfo?.filename || media?.filename || "file.bin";
 
-  let body = await getBodyMessage(msg?.message);
+  let body =
+    (await getBodyMessage(msg?.message)) ||
+    (isViewOnce ? "📷 Foto de visualização única" : "");
 
   if (
     mediaType === "audio" &&
@@ -757,6 +912,18 @@ export const verifyMediaMessage = async (
     }
   }
 
+  const msgDate = getWAMessageDate(msg);
+  let dataJsonStr = JSON.stringify(msg);
+  if (isViewOnce) {
+    try {
+      const parsed = JSON.parse(dataJsonStr);
+      parsed.isViewOnce = true;
+      dataJsonStr = JSON.stringify(parsed);
+    } catch {
+      // ignore json patch error
+    }
+  }
+
   const messageData = {
     id: msg.key.id,
     ticketId: ticket.id,
@@ -772,12 +939,15 @@ export const verifyMediaMessage = async (
     ack: msg.status || 0,
     remoteJid: msg.key.remoteJid,
     participant: msg.key.participant,
-    dataJson: JSON.stringify(msg)
+    createdAt: msgDate,
+    dataJson: dataJsonStr
   };
 
-  await ticket.update({
-    lastMessage: body || filename ? `📎 ${filename}` : ""
-  });
+  await updateTicketLastMessageWithDate(
+    ticket,
+    body || filename ? `📎 ${filename}` : "",
+    msgDate
+  );
 
   const newMessage = await CreateMessageService({
     messageData,
@@ -825,6 +995,7 @@ export const verifyMessage = async (
   const io = getIO();
   const quotedMsg = await verifyQuotedMessage(msg, ticket);
   const body = await getBodyMessage(msg?.message);
+  const msgDate = getWAMessageDate(msg);
 
   const messageData = {
     id: msg.key.id,
@@ -833,19 +1004,26 @@ export const verifyMessage = async (
     contactId: msg.key.fromMe ? undefined : contact.id,
     body,
     fromMe: msg.key.fromMe,
-    mediaType: msg.message.reactionMessage ? "reactionMessage" : null,
+    mediaType: msg.message?.reactionMessage
+      ? "reactionMessage"
+      : msg.message?.albumMessage
+      ? "album"
+      : null,
     read: msg.key.fromMe,
     quotedMsgId: quotedMsg?.id,
     ack: msg.status || 0,
     remoteJid: msg.key.remoteJid,
     participant: msg.key.participant,
+    createdAt: msgDate,
     dataJson: JSON.stringify(msg),
     isEdited: false
   };
 
-  await ticket.update({
-    lastMessage: body.substring(0, 255).replace(/\n/g, " ")
-  });
+  await updateTicketLastMessageWithDate(
+    ticket,
+    body.substring(0, 255).replace(/\n/g, " "),
+    msgDate
+  );
 
   const newMessage = await CreateMessageService({
     messageData,
@@ -1089,7 +1267,9 @@ const isValidMsg = (msg: proto.IWebMessageInfo): boolean => {
       msgType === "templateMessage" ||
       msgType === "interactiveMessage" ||
       msgType === "viewOnceMessage" ||
-      msgType === "viewOnceMessageV2";
+      msgType === "viewOnceMessageV2" ||
+      msgType === "viewOnceMessageV2Extension" ||
+      msgType === "albumMessage";
 
     if (!ifType) {
       logger.warn(`#### Nao achou o type em isValidMsg: ${msgType}
@@ -1606,6 +1786,7 @@ const handleMessage = async (
 ): Promise<void> => {
   if (!isValidMsg(msg)) return;
 
+  const isViewOnce = isViewOnceMsg(msg);
   if (msg.message?.ephemeralMessage) {
     msg.message = msg.message.ephemeralMessage.message;
   }
@@ -1615,6 +1796,8 @@ const handleMessage = async (
     let groupContact: Contact | undefined;
 
     const isGroup = msg.key.remoteJid?.endsWith("@g.us");
+    const isOsPhotosException =
+      isGroup && isAllowedOsPhotosGroup(msg.key.remoteJid, wbot.id);
 
     if (isGroup) {
       const msgIsGroupBlock = await Setting.findOne({
@@ -1624,7 +1807,19 @@ const handleMessage = async (
         }
       });
 
-      if (!msgIsGroupBlock || msgIsGroupBlock.value === "enabled") {
+      if (
+        (!msgIsGroupBlock || msgIsGroupBlock.value === "enabled") &&
+        !isOsPhotosException
+      ) {
+        return;
+      }
+    }
+
+    if (isOsPhotosException) {
+      processGroupMessageForOsPhotos(msg, wbot).catch(err => {
+        logger.warn({ err }, "[OsPhotoImport] Failed processing group message");
+      });
+      if (!getOsPhotoConfig().allowTicket) {
         return;
       }
     }
@@ -1642,7 +1837,11 @@ const handleMessage = async (
         msgType !== "conversation" &&
         msgType !== "extendedTextMessage" &&
         msgType !== "vcard" &&
-        msgType !== "protocolMessage"
+        msgType !== "protocolMessage" &&
+        msgType !== "reactionMessage" &&
+        msgType !== "locationMessage" &&
+        msgType !== "liveLocationMessage" &&
+        msgType !== "albumMessage"
       )
         return;
       msgContact = await getContactMessage(msg, wbot);
@@ -1854,7 +2053,8 @@ const handleMessage = async (
       newMessage = await verifyMediaMessage(msg, ticket, contact, {
         wbot,
         messageMedia,
-        skipWebsocket: justCreated
+        skipWebsocket: justCreated,
+        isViewOnce
       });
     } else if (
       msg.message?.editedMessage?.message?.protocolMessage?.editedMessage
@@ -2268,30 +2468,52 @@ const wbotMessageListener = async (
   companyId: number
 ): Promise<void> => {
   try {
+    initOsPhotoListener(wbot);
     wbot.ev.on("messages.upsert", async (messageUpsert: ImessageUpsert) => {
       logger.trace({ messageUpsert }, "wbotMessageListener: messages.upsert");
       const messages = messageUpsert.messages
         .filter(filterMessages)
         .map(msg => msg);
 
-      if (!messages) return;
+      if (!messages || !messages.length) return;
 
-      messages.forEach(async (message: proto.IWebMessageInfo) => {
-        if (!message?.message) {
-          logger.warn(
-            { message },
-            "wbotMessageListener: messages.upsert without supported content"
+      for (const message of messages) {
+        await (async () => {
+          if (!message?.message) {
+            if ((message as any)?.viewOnce) {
+              message.message = {
+                conversation: "📷 Foto de visualização única",
+                viewOnceMessageV2: {
+                  message: {
+                    imageMessage: {
+                      caption: "📷 Foto de visualização única",
+                      viewOnce: true
+                    }
+                  }
+                }
+              } as proto.IMessage;
+            } else {
+              logger.warn(
+                { message },
+                "wbotMessageListener: messages.upsert without supported content"
+              );
+              return;
+            }
+          }
+
+          if (await verifyRecentCampaign(message, companyId)) {
+            await wbot.sendReceipts([message.key], undefined).catch(() => {});
+            return;
+          }
+          await handleMessage(message, wbot, companyId);
+          await wbot.sendReceipts([message.key], undefined).catch(() => {});
+        })().catch(upsertItemErr => {
+          logger.error(
+            { err: upsertItemErr },
+            "Error processing message in messages.upsert"
           );
-          return;
-        }
-
-        await wbot.sendReceipts([message.key], undefined);
-
-        if (await verifyRecentCampaign(message, companyId)) {
-          return;
-        }
-        await handleMessage(message, wbot, companyId);
-      });
+        });
+      }
     });
 
     wbot.ev.on("message-receipt.update", async (messageReceipt: any) => {

@@ -24,11 +24,21 @@ export type ModalType =
   | "users"
   | "notifications"
   | "settings"
+  | "dashboard"
+  | "chats"
+  | "schedules"
+  | "todolist"
+  | "campaigns"
+  | "messagesApi"
+  | "financeiro"
+  | "helps"
+  | "announcements"
+  | "profile"
   | null;
 
 interface SearchResults {
   contacts: Contact[];
-  messages: { ticket: Ticket; body: string; createdAt: string }[];
+  messages: { id: string; ticket: Ticket; body: string; createdAt: string }[];
 }
 
 interface TabCounts {
@@ -49,6 +59,10 @@ interface TicketsContextType {
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   searchResults: SearchResults | null;
+  searching: boolean;
+  targetMessageId: { ticketId: number; messageId: string } | null;
+  setTargetMessageId: (target: { ticketId: number; messageId: string } | null) => void;
+  jumpToMessage: (ticket: Ticket, messageId: string) => void;
   whatsapps: Whatsapp[];
   selectedWhatsappId: number | null;
   setSelectedWhatsappId: (id: number | null) => void;
@@ -67,7 +81,17 @@ interface TicketsContextType {
   setPdfModalData: (data: { url: string; filename: string } | null) => void;
   droppedFiles: File[];
   setDroppedFiles: (files: File[]) => void;
-  presences: Record<number, { presence: string; updatedAt: number }>;
+  presences: Record<number, { presence: string; updatedAt: number; wasAvailable?: boolean }>;
+  preselectedContactForNewTicket: Contact | null;
+  setPreselectedContactForNewTicket: (contact: Contact | null) => void;
+  startNewTicketWithContact: (contact: Contact) => void;
+  preselectedContactForSchedule: Contact | null;
+  setPreselectedContactForSchedule: (contact: Contact | null) => void;
+  startScheduleWithContact: (contact: Contact) => void;
+  mobileMenuOpen: boolean;
+  setMobileMenuOpen: (open: boolean) => void;
+  unreadChatsCount: number;
+  refreshUnreadChats: () => Promise<void>;
   acceptTicket: (ticketId: number) => Promise<void>;
   reopenTicket: (ticketId: number) => Promise<Ticket>;
   returnToQueue: (ticketId: number) => Promise<void>;
@@ -119,7 +143,17 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [tab, setTab] = useState<TabType>("open");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
-  const [presences, setPresences] = useState<Record<number, { presence: string; updatedAt: number }>>({});
+  const [searching, setSearching] = useState(false);
+  const [targetMessageId, setTargetMessageId] = useState<{ ticketId: number; messageId: string } | null>(null);
+
+  const jumpToMessage = useCallback(
+    (ticket: Ticket, messageId: string) => {
+      setSelectedTicket(ticket);
+      setTargetMessageId({ ticketId: ticket.id, messageId });
+    },
+    [setSelectedTicket]
+  );
+  const [presences, setPresences] = useState<Record<number, { presence: string; updatedAt: number; wasAvailable?: boolean }>>({});
 
   const [whatsapps, setWhatsapps] = useState<Whatsapp[]>([]);
   const [selectedWhatsappId, setSelectedWhatsappId] = useState<number | null>(null);
@@ -182,6 +216,10 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   });
 
   const [activeModal, setActiveModal] = useState<ModalType>(null);
+  const [preselectedContactForNewTicket, setPreselectedContactForNewTicket] = useState<Contact | null>(null);
+  const [preselectedContactForSchedule, setPreselectedContactForSchedule] = useState<Contact | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unreadChatsCount, setUnreadChatsCount] = useState(0);
   const [contactDrawerOpen, setContactDrawerOpen] = useState(false);
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
   const [pdfModalData, setPdfModalData] = useState<{ url: string; filename: string } | null>(null);
@@ -394,58 +432,74 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [tab, showAll, selectedQueueIds, selectedWhatsappId, privateLinesHidden, isAuth, fetchTickets]);
 
-  // 5. Two-tiered search
+  // 5. Two-tiered search (Contacts + Real Message Content)
   useEffect(() => {
-    if (!searchQuery.trim()) {
+    const cleanQuery = searchQuery.trim();
+    if (!cleanQuery) {
       setSearchResults(null);
+      setSearching(false);
       return;
     }
 
+    let cancelled = false;
+    setSearching(true);
+
     const timer = setTimeout(async () => {
       try {
-        const cleanQuery = searchQuery.trim();
-        const cleanDigits = cleanQuery.replace(/\D/g, "");
-        const qIds = getQueueIds();
-
         const contactsPromise = api.get<Contact[]>("/contacts", {
-          params: { searchParam: cleanDigits.length >= 4 ? cleanDigits : cleanQuery },
+          params: { searchParam: cleanQuery },
         });
 
-        const ticketsPromise = api.get<{ tickets: Ticket[] }>("/tickets", {
-          params: {
-            searchParam: cleanQuery,
-            showAll: "true",
-            queueIds: JSON.stringify(qIds),
-          },
+        const messagesPromise = api.get<{ messages: any[] }>("/messages/search", {
+          params: { q: cleanQuery, limit: 35 },
         });
 
-        const [contactsRes, ticketsRes] = await Promise.allSettled([contactsPromise, ticketsPromise]);
+        const [contactsRes, messagesRes] = await Promise.allSettled([contactsPromise, messagesPromise]);
+        if (cancelled) return;
 
-        const contactsList =
+        const contactsList: Contact[] =
           contactsRes.status === "fulfilled"
             ? (contactsRes.value.data as any).contacts || contactsRes.value.data || []
             : [];
 
-        const ticketsList =
-          ticketsRes.status === "fulfilled" ? ticketsRes.value.data.tickets || [] : [];
+        const rawMessages: any[] =
+          messagesRes.status === "fulfilled" ? messagesRes.value.data?.messages || [] : [];
 
-        const messagesMatch = ticketsList.map((t) => ({
-          ticket: t,
-          body: t.lastMessage || "",
-          createdAt: t.updatedAt,
-        }));
+        const messagesMatch = rawMessages
+          .filter((m) => {
+            if (!m.ticket) return false;
+            if (privateLinesHidden) {
+              const qName = m.ticket.queue?.name || "";
+              const wName = m.ticket.whatsapp?.name || "";
+              if (qName.toLowerCase().includes("particular") || wName.toLowerCase().includes("particular")) {
+                return false;
+              }
+            }
+            return true;
+          })
+          .map((m) => ({
+            id: String(m.id),
+            ticket: m.ticket,
+            body: m.body || "",
+            createdAt: m.createdAt,
+          }));
 
         setSearchResults({
-          contacts: contactsList.slice(0, 10),
-          messages: messagesMatch.slice(0, 15),
+          contacts: contactsList.slice(0, 20),
+          messages: messagesMatch.slice(0, 30),
         });
       } catch (err) {
         console.error("Search error:", err);
+      } finally {
+        if (!cancelled) setSearching(false);
       }
-    }, 300);
+    }, 280);
 
-    return () => clearTimeout(timer);
-  }, [searchQuery, getQueueIds]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, privateLinesHidden]);
 
   // 6. Stable WebSocket subscription: registered ONCE, does NOT disconnect on tab switch
   useEffect(() => {
@@ -595,26 +649,76 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     const onPresenceUpdate = (data: { ticketId: number; presence: string }) => {
-      if (data?.ticketId) {
-        setPresences((prev) => ({
-          ...prev,
-          [data.ticketId]: { presence: data.presence, updatedAt: Date.now() },
-        }));
+      if (!data?.ticketId) return;
 
-        if (data.presence === "composing" || data.presence === "recording") {
-          setTimeout(() => {
-            setPresences((prev) => {
-              const current = prev[data.ticketId];
-              if (current && Date.now() - current.updatedAt >= 4000) {
-                return {
-                  ...prev,
-                  [data.ticketId]: { presence: "available", updatedAt: Date.now() },
-                };
-              }
-              return prev;
-            });
-          }, 4500);
+      const ticketId = data.ticketId;
+      const incoming = data.presence;
+
+      setPresences((prev) => {
+        const previous = prev[ticketId];
+        if (incoming === "available") {
+          return {
+            ...prev,
+            [ticketId]: { presence: "available", updatedAt: Date.now(), wasAvailable: true },
+          };
         }
+        if (incoming === "unavailable") {
+          return {
+            ...prev,
+            [ticketId]: { presence: "unavailable", updatedAt: Date.now(), wasAvailable: false },
+          };
+        }
+        if (incoming === "paused") {
+          return {
+            ...prev,
+            [ticketId]: {
+              presence: previous?.wasAvailable ? "available" : "unavailable",
+              updatedAt: Date.now(),
+              wasAvailable: previous?.wasAvailable,
+            },
+          };
+        }
+        // composing / recording
+        return {
+          ...prev,
+          [ticketId]: {
+            presence: incoming,
+            updatedAt: Date.now(),
+            wasAvailable: previous?.wasAvailable,
+          },
+        };
+      });
+
+      if (incoming === "composing" || incoming === "recording") {
+        setTimeout(() => {
+          setPresences((prev) => {
+            const current = prev[ticketId];
+            if (current && (current.presence === "composing" || current.presence === "recording") && Date.now() - current.updatedAt >= 4500) {
+              return {
+                ...prev,
+                [ticketId]: {
+                  presence: current.wasAvailable ? "available" : "unavailable",
+                  updatedAt: Date.now(),
+                  wasAvailable: current.wasAvailable,
+                },
+              };
+            }
+            return prev;
+          });
+        }, 5000);
+      } else if (incoming === "available") {
+        setTimeout(() => {
+          setPresences((prev) => {
+            const current = prev[ticketId];
+            if (current && current.presence === "available" && Date.now() - current.updatedAt >= 115000) {
+              return {
+                ...prev,
+                [ticketId]: { presence: "unavailable", updatedAt: Date.now(), wasAvailable: false },
+              };
+            }
+            return prev;
+          });
+        }, 120000);
       }
     };
 
@@ -622,14 +726,89 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     socket.on(`company-${companyId}-appMessage`, onAppMessage);
     socket.on(`company-${companyId}-presence`, onPresenceUpdate);
 
+    let hasConnectedOnce = socket.connected;
+    let lastHiddenAt = 0;
+
+    const onSocketReconnect = () => {
+      socket.emit("joinNotification");
+      socket.emit("joinTickets", "open");
+      socket.emit("joinTickets", "pending");
+      socket.emit("joinTickets", "closed");
+      if (hasConnectedOnce) {
+        fetchTickets();
+        fetchTabCounts();
+      }
+      hasConnectedOnce = true;
+    };
+
+    const onVisibilityOrOnline = () => {
+      if (document.visibilityState === "hidden") {
+        lastHiddenAt = Date.now();
+        return;
+      }
+      const wasDisconnected = !socket.connected;
+      socketService.ensureConnected();
+      const hiddenDuration = lastHiddenAt ? Date.now() - lastHiddenAt : 0;
+      if (wasDisconnected || hiddenDuration > 15000) {
+        lastHiddenAt = 0;
+        fetchTickets();
+        fetchTabCounts();
+      }
+    };
+
+    socket.on("connect", onSocketReconnect);
+    document.addEventListener("visibilitychange", onVisibilityOrOnline);
+    window.addEventListener("online", onVisibilityOrOnline);
+
     return () => {
+      socket.off("connect", onSocketReconnect);
+      document.removeEventListener("visibilitychange", onVisibilityOrOnline);
+      window.removeEventListener("online", onVisibilityOrOnline);
       socket.off(`company-${companyId}-ticket`, onTicketUpdate);
       socket.off(`company-${companyId}-appMessage`, onAppMessage);
       socket.off(`company-${companyId}-presence`, onPresenceUpdate);
     };
-  }, [isAuth, fetchTabCounts]);
+  }, [isAuth, fetchTabCounts, fetchTickets]);
 
-  // Track chatbox join/leave when active ticket changes
+  const refreshUnreadChats = useCallback(async () => {
+    if (!isAuth || !user?.id) return;
+    try {
+      const { data } = await api.get<any>("/chats/", { params: { pageNumber: 1 } });
+      const records = data?.records || [];
+      let total = 0;
+      for (const chat of records) {
+        for (const cu of chat.users || []) {
+          if (cu.userId === user.id) {
+            total += Number(cu.unreads || 0);
+          }
+        }
+      }
+      setUnreadChatsCount(total);
+    } catch {
+      // Ignore quietly if chats table/endpoint empty
+    }
+  }, [isAuth, user?.id]);
+
+  useEffect(() => {
+    refreshUnreadChats();
+  }, [refreshUnreadChats]);
+
+  useEffect(() => {
+    if (!isAuth || !user?.id) return;
+    const socket = socketService.getSocket();
+    const companyId = localStorage.getItem("companyId");
+    if (!socket || !companyId) return;
+
+    const onChatUpdate = () => {
+      refreshUnreadChats();
+    };
+    socket.on(`company-${companyId}-chat`, onChatUpdate);
+    return () => {
+      socket.off(`company-${companyId}-chat`, onChatUpdate);
+    };
+  }, [isAuth, user?.id, refreshUnreadChats]);
+
+  // Track chatbox join/leave when active ticket changes (also triggers WhatsApp presenceSubscribe)
   useEffect(() => {
     const socket = socketService.getSocket();
     if (!socket) return;
@@ -640,12 +819,30 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     if (selectedTicket?.id) {
-      socket.emit("joinChatBox", String(selectedTicket.id));
+      const currentId = String(selectedTicket.id);
+      socket.emit("joinChatBox", currentId);
       previousTicketIdRef.current = selectedTicket.id;
+
+      // Re-subscribe on socket reconnect or every 50s while ticket is open so online status stays live
+      const onReconnect = () => {
+        socket.emit("joinChatBox", currentId);
+      };
+      socket.on("connect", onReconnect);
+
+      const refreshInterval = setInterval(() => {
+        if (socket.connected) {
+          socket.emit("joinChatBox", currentId);
+        }
+      }, 50000);
+
+      return () => {
+        socket.off("connect", onReconnect);
+        clearInterval(refreshInterval);
+      };
     } else {
       previousTicketIdRef.current = null;
     }
-  }, [selectedTicket?.id]);
+  }, [selectedTicket?.id, isAuth]);
 
   // 7. Ticket Actions
   const acceptTicket = async (ticketId: number) => {
@@ -666,9 +863,12 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const reopenTicket = async (ticketId: number): Promise<Ticket> => {
     try {
+      const targetTicket = tickets.find((t) => t.id === ticketId) || selectedTicket;
       const { data: updatedTicket } = await api.put<Ticket>(`/tickets/${ticketId}`, {
         status: "open",
         userId: user?.id,
+        queueId: targetTicket?.queueId,
+        whatsappId: targetTicket?.whatsappId,
       });
       setSelectedTicket(updatedTicket);
       await fetchTickets();
@@ -678,6 +878,16 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       console.error("Error reopening ticket:", err);
       throw err;
     }
+  };
+
+  const startNewTicketWithContact = (contact: Contact) => {
+    setPreselectedContactForNewTicket(contact);
+    setActiveModal("newTicket");
+  };
+
+  const startScheduleWithContact = (contact: Contact) => {
+    setPreselectedContactForSchedule(contact);
+    setActiveModal("schedules");
   };
 
   const returnToQueue = async (ticketId: number) => {
@@ -825,8 +1035,10 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
 
-      // 2. Check in-memory tickets first
+      // 2. Check in-memory tickets first (respecting target whatsapp connection if specified)
+      const targetWhatsappId = contactInfo.whatsappId || undefined;
       const existingInState = tickets.find((t) => {
+        if (targetWhatsappId && t.whatsappId !== targetWhatsappId) return false;
         if (contactId && t.contactId === contactId) return true;
         if (cleanDigits && t.contact?.number) {
           return isSamePhoneNumber(cleanDigits, t.contact.number);
@@ -839,66 +1051,95 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return existingInState;
       }
 
-      // 3. Check server for existing ticket by contactId or search
+      // 3. Check server for existing tickets and inspect contact history
+      let detectedWhatsappId = contactInfo.whatsappId;
+      let detectedQueueId = contactInfo.queueId;
+
       if (contactId) {
         try {
           const { data: searchData } = await api.get<{ tickets: Ticket[] }>("/tickets", {
             params: {
               contactId,
               showAll: "true",
-              notClosed: "true",
-              queueIds: JSON.stringify(qIds),
             },
           });
-          const found = (searchData.tickets || []).find(
-            (t) => t.status === "open" || t.status === "pending"
+          const contactTickets = searchData.tickets || [];
+
+          // 3a. If contact already has an open or pending ticket on this connection, activate and return it
+          const active = contactTickets.find(
+            (t) =>
+              (t.status === "open" || t.status === "pending") &&
+              (!targetWhatsappId || t.whatsappId === targetWhatsappId)
           );
-          if (found) {
-            activateTicketView(found);
-            return found;
+          if (active) {
+            activateTicketView(active);
+            return active;
+          }
+
+          // 3b. If no active ticket, preserve origin connection and queue from previous tickets
+          if (contactTickets.length > 0) {
+            const sorted = [...contactTickets].sort((a, b) => b.id - a.id);
+            const lastTicket = sorted[0];
+            if (!detectedWhatsappId && lastTicket.whatsappId) {
+              detectedWhatsappId = lastTicket.whatsappId;
+            }
+            if (!detectedQueueId && lastTicket.queueId) {
+              detectedQueueId = lastTicket.queueId;
+            }
           }
         } catch (sErr) {
           console.warn("Could not check existing tickets by contactId:", sErr);
         }
       }
 
-      if (cleanDigits) {
+      if (cleanDigits && (!detectedWhatsappId || !detectedQueueId)) {
         try {
           const searchParam = cleanDigits.length >= 8 ? cleanDigits.slice(-8) : cleanDigits;
           const { data: searchData } = await api.get<{ tickets: Ticket[] }>("/tickets", {
             params: {
               searchParam,
               showAll: "true",
-              notClosed: "true",
-              queueIds: JSON.stringify(qIds),
             },
           });
-          const found = (searchData.tickets || []).find(
+          const contactTickets = searchData.tickets || [];
+          const active = contactTickets.find(
             (t) =>
               (t.status === "open" || t.status === "pending") &&
+              (!targetWhatsappId || t.whatsappId === targetWhatsappId) &&
               (isSamePhoneNumber(cleanDigits, t.contact?.number) || (contactId && t.contactId === contactId))
           );
-          if (found) {
-            activateTicketView(found);
-            return found;
+          if (active) {
+            activateTicketView(active);
+            return active;
+          }
+
+          if (contactTickets.length > 0) {
+            const sorted = [...contactTickets].sort((a, b) => b.id - a.id);
+            const lastTicket = sorted[0];
+            if (!detectedWhatsappId && lastTicket.whatsappId) {
+              detectedWhatsappId = lastTicket.whatsappId;
+            }
+            if (!detectedQueueId && lastTicket.queueId) {
+              detectedQueueId = lastTicket.queueId;
+            }
           }
         } catch (sErr) {
           console.warn("Could not search existing tickets by cleanDigits:", sErr);
         }
       }
 
-      // 4. Create or obtain ticket on current queue and whatsapp connection
-      const defaultQueueId =
-        contactInfo.queueId || selectedTicket?.queueId || (queuesRef.current.length > 0 ? queuesRef.current[0].id : 1);
-      const chosenWhatsappId =
-        contactInfo.whatsappId || selectedTicket?.whatsappId || selectedWhatsappId || undefined;
+      // 4. Create ticket on origin queue and origin whatsapp connection
+      const finalQueueId =
+        detectedQueueId || (queuesRef.current.length > 0 ? queuesRef.current[0].id : 1);
+      const finalWhatsappId =
+        detectedWhatsappId || selectedWhatsappId || undefined;
 
       const { data: ticket } = await api.post<Ticket>("/tickets", {
         contactId,
         status: "open",
         userId: user?.id,
-        queueId: defaultQueueId,
-        whatsappId: chosenWhatsappId,
+        queueId: finalQueueId,
+        whatsappId: finalWhatsappId,
       });
 
       activateTicketView(ticket);
@@ -975,6 +1216,10 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         searchQuery,
         setSearchQuery,
         searchResults,
+        searching,
+        targetMessageId,
+        setTargetMessageId,
+        jumpToMessage,
         whatsapps,
         selectedWhatsappId,
         setSelectedWhatsappId,
@@ -994,6 +1239,16 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         droppedFiles,
         setDroppedFiles,
         presences,
+        preselectedContactForNewTicket,
+        setPreselectedContactForNewTicket,
+        startNewTicketWithContact,
+        preselectedContactForSchedule,
+        setPreselectedContactForSchedule,
+        startScheduleWithContact,
+        mobileMenuOpen,
+        setMobileMenuOpen,
+        unreadChatsCount,
+        refreshUnreadChats,
         acceptTicket,
         reopenTicket,
         returnToQueue,

@@ -3,9 +3,37 @@ import { App } from "@capacitor/app";
 import { AppUpdate } from "./appUpdatePlugin";
 import type { DownloadProgress } from "./appUpdatePlugin";
 import { APP_VERSION, APP_BUILD_NUMBER, APP_DOWNLOAD_URL } from "../config/appConfig";
+import { getBackendUrl } from "./api";
 
 export const CURRENT_APP_VERSION = APP_VERSION;
 export const CURRENT_BUILD_NUMBER = APP_BUILD_NUMBER;
+
+export function resolveDownloadUrl(rawUrl?: string): string {
+  const target = (rawUrl || APP_DOWNLOAD_URL || "/download").trim();
+  if (target.startsWith("http://") || target.startsWith("https://")) {
+    return target;
+  }
+
+  let host = "";
+  if (typeof window !== "undefined") {
+    if (window.location.origin.startsWith("http") && !window.location.origin.includes("localhost")) {
+      host = window.location.origin;
+    }
+  }
+  if (!host) {
+    try {
+      const backend = getBackendUrl();
+      if (backend && backend.startsWith("http") && !backend.includes("localhost")) {
+        host = new URL(backend).origin;
+      }
+    } catch {}
+  }
+  if (!host) {
+    host = "https://chatv2.rpassistenciainfo.com.br";
+  }
+
+  return `${host.replace(/\/+$/, "")}${target.startsWith("/") ? "" : "/"}${target}`;
+}
 
 export interface VersionInfo {
   version: string;
@@ -49,11 +77,25 @@ export async function checkForUpdate(): Promise<CheckUpdateResult> {
   const { version: currentVersion, build: currentBuild, isNative } = await getCurrentAppInfo();
 
   try {
-    const host =
-      typeof window !== "undefined" && window.location.origin.startsWith("http")
-        ? window.location.origin
-        : "";
-    const url = host ? `${host}/version.json?_t=${Date.now()}` : `/version.json?_t=${Date.now()}`;
+    let host = "";
+    if (typeof window !== "undefined") {
+      if (window.location.origin.startsWith("http") && !window.location.origin.includes("localhost")) {
+        host = window.location.origin;
+      }
+    }
+    if (!host) {
+      try {
+        const backend = getBackendUrl();
+        if (backend && backend.startsWith("http") && !backend.includes("localhost")) {
+          host = new URL(backend).origin;
+        }
+      } catch {}
+    }
+    if (!host) {
+      host = "https://chatv2.rpassistenciainfo.com.br";
+    }
+
+    const url = `${host.replace(/\/+$/, "")}/version.json?_t=${Date.now()}`;
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
@@ -63,7 +105,7 @@ export async function checkForUpdate(): Promise<CheckUpdateResult> {
     if (!data || !data.versionCode) {
       return { hasUpdate: false, currentVersion, currentBuild };
     }
-    data.apkUrl = data.apkUrl || APP_DOWNLOAD_URL;
+    data.apkUrl = resolveDownloadUrl(data.apkUrl || APP_DOWNLOAD_URL);
 
     // If native, compare versionCode. If remote versionCode > local build number, update!
     // Or if version strings differ and remote is newer
@@ -107,9 +149,11 @@ export async function startAppUpdate(
   apkUrl: string,
   onProgress?: (progress: DownloadProgress) => void
 ): Promise<{ success: boolean; error?: string }> {
+  const finalUrl = resolveDownloadUrl(apkUrl);
+
   if (!Capacitor.isNativePlatform()) {
     // If running in web browser, open the download link
-    window.location.href = apkUrl;
+    window.location.href = finalUrl;
     return { success: true };
   }
 
@@ -120,7 +164,7 @@ export async function startAppUpdate(
       removeListener = () => handle.remove();
     }
 
-    const res = await AppUpdate.downloadAndInstall({ url: apkUrl });
+    const res = await AppUpdate.downloadAndInstall({ url: finalUrl });
 
     if (removeListener) {
       removeListener();

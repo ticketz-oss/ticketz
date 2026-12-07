@@ -1,15 +1,14 @@
 {
-  "version": "2.5.1",
-  "versionCode": 251,
-  "apkUrl": "/download",
-  "releaseDate": "31/10/2026",
+  "version": "2.7.0",
+  "versionCode": 270,
+  "apkUrl": "https://chatv2.rpassistenciainfo.com.br/download",
+  "releaseDate": "14/11/2026",
   "mandatory": false,
   "notes": [
-    "Nova Identidade Visual & Ícone Ticketz Neo em alta resolução",
-    "Roteamento Multi-Host: suporte simultâneo a múltiplos domínios",
-    "Deduplicação de Armazenamento de Figurinhas (SHA-256) e Galeria Unificada",
-    "Áudio WhatsApp PTT com normalização de loudness (-16 LUFS) e waveform nativo",
-    "Visualizador de PDFs integrado e preservação de anexos",
-    "Melhorias de navegação: tecla Esc para limpar busca e persistência de abas"
+    "Suporte completo a fotos e mídias de visualização única (Anti-ViewOnce)",
+    "Revisualização permanente no chat com badge 'Visualização única salva'",
+    "Envio de fotos e vídeos em visualização única com botão circular 1",
+    "Separação de conversas e histórico independente por conexão WhatsApp",
+    "Correção de status online, confirmação de leitura e novo motor OTA"
   ]
 }

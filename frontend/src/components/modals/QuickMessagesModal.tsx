@@ -6,7 +6,7 @@ import { useEscapeKey } from "../common/useEscapeKey";
 import type { QuickMessage } from "../../types";
 
 export const QuickMessagesModal: React.FC = () => {
-  const { activeModal, setActiveModal } = useTickets();
+  const { activeModal, setActiveModal, selectedTicket } = useTickets();
 
   useEscapeKey(() => setActiveModal(null), activeModal === "quickMessages");
 
@@ -262,7 +262,16 @@ export const QuickMessagesModal: React.FC = () => {
             filtered.map((m) => (
               <div
                 key={m.id}
-                className="px-4 py-3 flex items-start justify-between hover:bg-whatsapp-light-hover dark:hover:bg-whatsapp-dark-hover transition gap-3"
+                onClick={() => {
+                  if (selectedTicket) {
+                    window.dispatchEvent(new CustomEvent("chatv2:select-quick-message", { detail: m }));
+                    setActiveModal(null);
+                  } else {
+                    handleCopy(m);
+                  }
+                }}
+                className="px-4 py-3 flex items-start justify-between hover:bg-whatsapp-light-hover dark:hover:bg-whatsapp-dark-hover transition gap-3 cursor-pointer"
+                title={selectedTicket ? "Clique para usar na conversa" : "Clique para copiar"}
               >
                 <div className="flex flex-col min-w-0">
                   <div className="flex items-center gap-2 mb-1">
@@ -271,11 +280,15 @@ export const QuickMessagesModal: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap line-clamp-3">
-                    {m.message}
+                    {m.message.startsWith('{"pix"')
+                      ? "❖ Chave Pix (cartão interativo)"
+                      : m.message.startsWith('{"location"')
+                      ? "📍 Localização (RP Assistência)"
+                      : m.message}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                <div className="flex items-center gap-1 shrink-0 pt-0.5" onClick={(e) => e.stopPropagation()}>
                   <button
                     onClick={() => handleCopy(m)}
                     type="button"

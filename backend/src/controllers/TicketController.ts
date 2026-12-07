@@ -163,14 +163,15 @@ export const kanban = async (
 };
 
 export const store = async (req: Request, res: Response): Promise<Response> => {
-  const { contactId, userId, queueId }: TicketData = req.body;
+  const { contactId, userId, queueId, whatsappId }: TicketData & { whatsappId?: number } = req.body;
   const { companyId } = req.user;
 
   const ticket = await CreateTicketService({
     contactId,
     userId,
     companyId,
-    queueId
+    queueId,
+    whatsappId
   });
 
   const io = getIO();

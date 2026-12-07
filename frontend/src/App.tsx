@@ -24,6 +24,17 @@ import TransferModal from "./components/modals/TransferModal";
 import UsersModal from "./components/modals/UsersModal";
 import NotificationModal from "./components/modals/NotificationModal";
 import SettingsModal from "./components/modals/SettingsModal";
+import DashboardModal from "./components/modals/DashboardModal";
+import InternalChatModal from "./components/modals/InternalChatModal";
+import SchedulesModal from "./components/modals/SchedulesModal";
+import ToDoListModal from "./components/modals/ToDoListModal";
+import CampaignsModal from "./components/modals/CampaignsModal";
+import MessagesApiModal from "./components/modals/MessagesApiModal";
+import FinanceiroModal from "./components/modals/FinanceiroModal";
+import HelpsModal from "./components/modals/HelpsModal";
+import AnnouncementsModal from "./components/modals/AnnouncementsModal";
+import ProfileModal from "./components/modals/ProfileModal";
+import AppMenuDrawer from "./components/layout/AppMenuDrawer";
 import NotificationToastsContainer from "./components/common/NotificationToastsContainer";
 
 const MainLayout: React.FC = () => {
@@ -33,6 +44,8 @@ const MainLayout: React.FC = () => {
     setSelectedTicket,
     activeModal,
     setActiveModal,
+    mobileMenuOpen,
+    setMobileMenuOpen,
     contactDrawerOpen,
     setContactDrawerOpen,
     searchQuery,
@@ -58,6 +71,7 @@ const MainLayout: React.FC = () => {
     pdfModalData,
     droppedFiles,
     activeModal,
+    mobileMenuOpen,
     contactDrawerOpen,
     selectedTicket,
     searchQuery,
@@ -69,6 +83,7 @@ const MainLayout: React.FC = () => {
       pdfModalData,
       droppedFiles,
       activeModal,
+      mobileMenuOpen,
       contactDrawerOpen,
       selectedTicket,
       searchQuery,
@@ -78,6 +93,7 @@ const MainLayout: React.FC = () => {
     pdfModalData,
     droppedFiles,
     activeModal,
+    mobileMenuOpen,
     contactDrawerOpen,
     selectedTicket,
     searchQuery,
@@ -112,6 +128,12 @@ const MainLayout: React.FC = () => {
       return true;
     }
 
+    // 4b. Unified Full App Menu Drawer
+    if (s.mobileMenuOpen) {
+      setMobileMenuOpen(false);
+      return true;
+    }
+
     // 5. Contact Drawer inside chat
     if (s.contactDrawerOpen) {
       setContactDrawerOpen(false);
@@ -141,6 +163,7 @@ const MainLayout: React.FC = () => {
     setPdfModalData,
     setDroppedFiles,
     setActiveModal,
+    setMobileMenuOpen,
     setContactDrawerOpen,
     setSelectedTicket,
     setSearchQuery,
@@ -152,6 +175,7 @@ const MainLayout: React.FC = () => {
     (pdfModalData ? 1 : 0) +
     (droppedFiles && droppedFiles.length > 0 ? 1 : 0) +
     (activeModal ? 1 : 0) +
+    (mobileMenuOpen ? 1 : 0) +
     (contactDrawerOpen ? 1 : 0) +
     (selectedTicket ? 1 : 0) +
     (searchQuery && searchQuery.trim().length > 0 ? 1 : 0);
@@ -286,7 +310,8 @@ const MainLayout: React.FC = () => {
         <ChatArea onBackMobile={handleBackMobile} />
       </div>
 
-      {/* Global Modals */}
+      {/* Global Modals & Drawers */}
+      <AppMenuDrawer />
       <NewTicketModal />
       <ContactsModal />
       <QuickMessagesModal />
@@ -297,6 +322,16 @@ const MainLayout: React.FC = () => {
       <UsersModal />
       <NotificationModal />
       <SettingsModal />
+      <DashboardModal />
+      <InternalChatModal />
+      <SchedulesModal />
+      <ToDoListModal />
+      <CampaignsModal />
+      <MessagesApiModal />
+      <FinanceiroModal />
+      <HelpsModal />
+      <AnnouncementsModal />
+      <ProfileModal />
 
       {/* Floating In-App Toast Popups */}
       <NotificationToastsContainer />

@@ -1,15 +1,16 @@
 import {
   WAMessage,
   AnyMediaMessageContent,
-  AnyMessageContent
+  AnyMessageContent,
+  getAudioDuration,
+  getAudioWaveform
 } from "libzapitu-rf";
 import fs from "fs";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import path from "path";
 import ffmpegPath from "@ffmpeg-installer/ffmpeg";
 import mime from "mime-types";
 import iconv from "iconv-lite";
-import { Readable } from "stream";
 import AppError from "../../errors/AppError";
 import GetTicketWbot from "../../helpers/GetTicketWbot";
 import Ticket from "../../models/Ticket";
@@ -19,18 +20,29 @@ import saveMediaToFile from "../../helpers/saveMediaFile";
 import { getJidOf } from "./getJidOf";
 import { logger } from "../../utils/logger";
 import { URLCharEncoder } from "../../helpers/URLCharEncoder";
+import {
+  preRegisterOutgoingMediaCaption,
+  processOutgoingGroupMedia
+} from "../OsPhotoImportService";
 
 interface Request {
   media: Express.Multer.File;
   ticket: Ticket;
   caption?: string;
   ptt?: boolean;
+  isViewOnce?: boolean;
 }
 
 export type MediaInfo = {
   mediaUrl: string;
   mimetype: string;
   filename: string;
+  isViewOnce?: boolean;
+};
+
+type PreparedMediaContent = AnyMediaMessageContent & {
+  convertedPath?: string;
+  sticker?: unknown;
 };
 
 const publicFolder = __dirname.endsWith("/dist")
@@ -39,14 +51,42 @@ const publicFolder = __dirname.endsWith("/dist")
 
 const supportedImages = ["image/png", "image/jpg", "image/jpeg", "image/webp"];
 
-const processRecordedAudio = async (audio: string): Promise<Readable> => {
+const processRecordedAudio = async (audio: string): Promise<string> => {
   const outputAudio = `${publicFolder}/${new Date().getTime()}.ogg`;
   return new Promise((resolve, reject) => {
-    exec(
-      `${ffmpegPath.path} -i "${audio}" -vn -ar 16000 -ac 1 -c:a libopus -b:a 0 ${outputAudio}`,
-      (error, _stdout, _stderr) => {
-        if (error) reject(error);
-        resolve(fs.createReadStream(outputAudio));
+    execFile(
+      ffmpegPath.path,
+      [
+        "-y",
+        "-fflags",
+        "+genpts",
+        "-i",
+        audio,
+        "-vn",
+        "-af",
+        "aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "48k",
+        "-ac",
+        "1",
+        "-ar",
+        "48000",
+        "-avoid_negative_ts",
+        "make_zero",
+        outputAudio
+      ],
+      (error, _stdout, stderr) => {
+        if (error) {
+          logger.error(
+            { error, stderr },
+            "processRecordedAudio ffmpeg error"
+          );
+          reject(error);
+          return;
+        }
+        resolve(outputAudio);
       }
     );
   });
@@ -57,7 +97,7 @@ export const getMessageFileOptions = async (
   pathMedia: string,
   mimetype?: string,
   ptt?: boolean
-): Promise<AnyMediaMessageContent> => {
+): Promise<PreparedMediaContent> => {
   mimetype = mimetype || mime.lookup(pathMedia) || "application/octet-stream";
 
   const url = pathMedia.match(/^https?:\/\//) && {
@@ -65,9 +105,39 @@ export const getMessageFileOptions = async (
   };
 
   try {
-    let options: AnyMediaMessageContent;
+    let options: PreparedMediaContent;
 
-    if (mimetype.startsWith("video/")) {
+    if (
+      !url &&
+      (fileName.includes("audio-record") ||
+        fileName.includes("audio-record-site") ||
+        (mimetype && mimetype.startsWith("audio/") && ptt))
+    ) {
+      const converted = await processRecordedAudio(pathMedia);
+      let seconds = 0;
+      let waveform: Uint8Array | undefined;
+      try {
+        const dur = await getAudioDuration(converted);
+        if (dur && !Number.isNaN(dur)) {
+          seconds = Math.round(dur);
+        }
+        waveform = await getAudioWaveform(converted);
+      } catch (metaErr) {
+        logger.warn(
+          { metaErr },
+          "Could not precompute audio duration or waveform"
+        );
+      }
+      options = {
+        fileName: fileName.replace(/\.[^/.]+$/, ".ogg"),
+        audio: fs.readFileSync(converted),
+        convertedPath: converted,
+        mimetype: "audio/ogg; codecs=opus",
+        ptt: true,
+        seconds: seconds || 1,
+        ...(waveform ? { waveform } : {})
+      } as PreparedMediaContent;
+    } else if (mimetype.startsWith("video/")) {
       options = {
         fileName,
         video: url || { stream: fs.createReadStream(pathMedia) }
@@ -80,16 +150,16 @@ export const getMessageFileOptions = async (
         ptt: true
       };
     } else if (mimetype.startsWith("audio/")) {
-      const needConvert = fileName.includes("audio-record-site");
       options = {
         fileName,
-        audio: url || {
-          stream: needConvert
-            ? await processRecordedAudio(pathMedia)
-            : fs.createReadStream(pathMedia)
-        },
-        mimetype: !url && needConvert ? "audio/ogg; codecs=opus" : mimetype,
-        ptt: (!url && needConvert) || !!ptt
+        audio: url || { stream: fs.createReadStream(pathMedia) },
+        mimetype,
+        ptt: !!ptt
+      };
+    } else if (mimetype === "image/webp" || fileName.endsWith(".webp")) {
+      options = {
+        fileName,
+        sticker: url || { stream: fs.createReadStream(pathMedia) }
       };
     } else if (supportedImages.includes(mimetype)) {
       options = {
@@ -125,7 +195,8 @@ export const sendWhatsappFile = async (
     const sentMessage = await wbot.sendMessage(getJidOf(ticket), options);
 
     await verifyMediaMessage(sentMessage, ticket, ticket.contact, {
-      mediaInfo
+      mediaInfo,
+      isViewOnce: mediaInfo.isViewOnce
     });
 
     return sentMessage;
@@ -159,10 +230,13 @@ export const SendWhatsAppMedia = async ({
   media,
   ticket,
   caption,
-  ptt
+  ptt,
+  isViewOnce
 }: Request): Promise<WAMessage> => {
   try {
     const pathMedia = media.path;
+    const targetJid = getJidOf(ticket);
+    preRegisterOutgoingMediaCaption(ticket.whatsappId, targetJid, caption);
 
     let fileName = "";
     try {
@@ -191,10 +265,11 @@ export const SendWhatsAppMedia = async ({
     );
     readableFile.destroy();
 
-    const mediaInfo = {
+    const mediaInfo: MediaInfo = {
       mediaUrl: savedPath,
       mimetype: media.mimetype,
-      filename: fileName || media.originalname
+      filename: fileName || media.originalname,
+      isViewOnce: !!isViewOnce
     };
 
     if (media.size > fileLimit * 1024 * 1024) {
@@ -212,11 +287,49 @@ export const SendWhatsAppMedia = async ({
       media.mimetype,
       ptt
     );
-    return sendWhatsappFile(ticket, mediaInfo, {
-      caption: caption || undefined,
+
+    if (options?.convertedPath) {
+      const convertedBase = path.basename(options.convertedPath);
+      mediaInfo.mediaUrl = convertedBase;
+      mediaInfo.mimetype = "audio/ogg";
+      mediaInfo.filename = convertedBase;
+    }
+
+    const { convertedPath: _convertedPath, ...cleanOptions } = (options ||
+      {}) as Record<string, unknown>;
+    const mediaPayload: Record<string, unknown> = {
       fileName,
-      ...options
-    } as AnyMediaMessageContent);
+      ...cleanOptions
+    };
+
+    if (caption && !cleanOptions.sticker) {
+      mediaPayload.caption = caption;
+    }
+    if (isViewOnce) {
+      mediaPayload.viewOnce = true;
+    }
+
+    const sentMessage = await sendWhatsappFile(
+      ticket,
+      mediaInfo,
+      mediaPayload as AnyMediaMessageContent
+    );
+
+    if (sentMessage) {
+      const wbot = await GetTicketWbot(ticket);
+      await processOutgoingGroupMedia({
+        wbot,
+        ticket,
+        groupJid: targetJid,
+        sentMessage,
+        filePath: pathMedia,
+        mimetype: media.mimetype,
+        filename: fileName || media.originalname,
+        caption
+      });
+    }
+
+    return sentMessage;
   } catch (error) {
     logger.error({ message: error.message }, "Error sending WhatsApp media");
     throw new AppError("ERR_SENDING_WAPP_MSG");

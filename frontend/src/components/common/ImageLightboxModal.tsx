@@ -10,14 +10,17 @@ import {
   RotateCcw,
   ChevronLeft,
   ChevronRight,
+  Reply,
 } from "lucide-react";
 import { useEscapeKey } from "./useEscapeKey";
 
 interface ImageLightboxModalProps {
   src: string | null;
   images?: string[];
+  imageMeta?: Record<string, { caption?: string; message?: any }>;
   alt?: string;
   onClose: () => void;
+  onReply?: (message: any) => void;
 }
 
 const normalizeUrl = (u?: string | null): string => {
@@ -32,8 +35,10 @@ const normalizeUrl = (u?: string | null): string => {
 export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
   src,
   images = [],
+  imageMeta,
   alt = "Visualização da Imagem",
   onClose,
+  onReply,
 }) => {
   // Check if src belongs to the provided conversation images list
   const isSrcInList = Boolean(
@@ -275,6 +280,23 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
           >
             <Download size={18} />
           </button>
+          {onReply && currentSrc && imageMeta?.[normalizeUrl(currentSrc)]?.message && (
+            <button
+              type="button"
+              onClick={() => {
+                const msg = imageMeta[normalizeUrl(currentSrc)]?.message;
+                if (msg) {
+                  onReply(msg);
+                  onClose();
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-whatsapp-green/20 hover:bg-whatsapp-green/35 text-whatsapp-green text-xs font-semibold transition ml-1 cursor-pointer"
+              title="Responder esta imagem"
+            >
+              <Reply size={15} />
+              <span className="hidden sm:inline">Responder</span>
+            </button>
+          )}
         </div>
 
         <button
@@ -340,6 +362,16 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
           </button>
         )}
       </div>
+
+      {/* Caption for active image */}
+      {currentSrc && imageMeta?.[normalizeUrl(currentSrc)]?.caption && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="max-w-xl px-4 py-2 bg-gray-900/85 backdrop-blur-md rounded-xl border border-white/10 text-gray-100 text-xs sm:text-sm text-center z-10 my-1 whitespace-pre-wrap break-words shadow-lg"
+        >
+          {imageMeta[normalizeUrl(currentSrc)]?.caption}
+        </div>
+      )}
 
       {/* Bottom Thumbnail Carousel Strip */}
       {hasMultiple && (

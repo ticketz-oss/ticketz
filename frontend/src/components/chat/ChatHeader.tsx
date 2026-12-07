@@ -10,6 +10,7 @@ import {
   Loader2,
   Copy,
   Check,
+  Search,
 } from "lucide-react";
 import type { Ticket } from "../../types";
 import { useTickets } from "../../context/TicketsContext";
@@ -18,15 +19,20 @@ interface ChatHeaderProps {
   ticket: Ticket;
   onBackMobile: () => void;
   onOpenImageModal?: (url: string) => void;
+  searchOpen?: boolean;
+  onToggleSearch?: () => void;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
   ticket,
   onBackMobile,
   onOpenImageModal,
+  searchOpen,
+  onToggleSearch,
 }) => {
   const {
     acceptTicket,
+    reopenTicket,
     returnToQueue,
     resolveTicket,
     setActiveModal,
@@ -51,11 +57,24 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 
   const contactName = ticket.contact?.name || ticket.contact?.number || "Sem Nome";
   const isPending = ticket.status === "pending";
+  const isClosed = ticket.status === "closed";
 
-  const currentPresence = presences[ticket.id]?.presence || ticket.contact?.presence;
+  // Only use real-time WebSocket presence; DB contact.presence is stale ("available" on every message)
+  const currentPresence = presences[ticket.id]?.presence;
   const isTyping = currentPresence === "composing";
   const isRecording = currentPresence === "recording";
   const isOnline = currentPresence === "available";
+
+  const handleReopen = async () => {
+    setLoadingAction("reopen");
+    try {
+      await reopenTicket(ticket.id);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || "Erro ao reabrir atendimento.");
+    } finally {
+      setLoadingAction(null);
+    }
+  };
 
   const handleAccept = async () => {
     setLoadingAction("accept");
@@ -214,13 +233,28 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </div>
         )}
 
-        {/* If pending: Show "Aceitar Atendimento" button */}
-        {isPending ? (
+        {/* If closed: Show "Reabrir Chamado" button */}
+        {isClosed ? (
+          <button
+            onClick={handleReopen}
+            disabled={loadingAction === "reopen"}
+            type="button"
+            className="flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white transition shadow-sm active:scale-95 disabled:opacity-50 cursor-pointer"
+            title="Reabrir este chamado"
+          >
+            {loadingAction === "reopen" ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <RotateCcw size={14} />
+            )}
+            <span>Reabrir Chamado</span>
+          </button>
+        ) : isPending ? (
           <button
             onClick={handleAccept}
             disabled={loadingAction === "accept"}
             type="button"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-whatsapp-green text-white hover:bg-whatsapp-green/90 transition shadow-sm active:scale-95 disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-whatsapp-green text-white hover:bg-whatsapp-green/90 transition shadow-sm active:scale-95 disabled:opacity-50 cursor-pointer"
             title="Aceitar e iniciar atendimento deste cliente"
           >
             {loadingAction === "accept" ? (
@@ -273,6 +307,22 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               <span className="hidden sm:inline">Finalizar</span>
             </button>
           </>
+        )}
+
+        {/* Search within conversation button */}
+        {onToggleSearch && (
+          <button
+            onClick={onToggleSearch}
+            type="button"
+            className={`p-2 sm:p-1.5 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition cursor-pointer ${
+              searchOpen
+                ? "bg-whatsapp-green/15 text-whatsapp-green font-bold"
+                : "text-gray-500 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-whatsapp-dark-hover"
+            }`}
+            title="Pesquisar nesta conversa (Ctrl+F)"
+          >
+            <Search size={17} />
+          </button>
         )}
 
         {/* Contact Info Drawer toggle button */}

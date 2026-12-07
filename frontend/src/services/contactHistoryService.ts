@@ -59,10 +59,10 @@ export async function loadContactMessagesHistory(
         ? ticketsRes.data.tickets
         : [];
 
-      // Filter for other tickets belonging to this contact
+      // Filter for other tickets belonging to this contact ON THE SAME WHATSAPP CONNECTION
       const otherTickets = list
-        .filter((t) => t.id !== ticket.id)
-        .sort((a, b) => b.id - a.id); // newest previous tickets first
+        .filter((t) => t.id !== ticket.id && t.whatsappId === ticket.whatsappId)
+        .sort((a, b) => b.id - a.id); // newest previous tickets first on this connection
 
       if (otherTickets.length === 0) {
         return currentMsgs;

@@ -1,5 +1,6 @@
-import { Sequelize, Op } from "sequelize";
+import { Sequelize, Op, WhereOptions } from "sequelize";
 import QuickMessage from "../../models/QuickMessage";
+import { GetCompanySetting } from "../../helpers/CheckSettings";
 
 interface Request {
   searchParam?: string;
@@ -20,25 +21,45 @@ const ListService = async ({
   companyId,
   userId
 }: Request): Promise<Response> => {
-  let whereCondition = {
-    [Op.or]: [
+  const normalizedSearch = (searchParam || "").toLowerCase().trim();
+  const quickMessagesSetting = await GetCompanySetting(
+    Number(companyId),
+    "quickMessages",
+    "company"
+  );
+
+  const whereCondition: WhereOptions<QuickMessage> = {
+    companyId: {
+      [Op.eq]: companyId
+    }
+  };
+
+  if (quickMessagesSetting === "individual") {
+    whereCondition.userId = {
+      [Op.eq]: userId
+    };
+  }
+
+  if (normalizedSearch) {
+    whereCondition[Op.or] = [
       {
         shortcode: Sequelize.where(
           Sequelize.fn("LOWER", Sequelize.col("shortcode")),
           "LIKE",
-          `%${searchParam.toLowerCase().trim()}%`
+          `%${normalizedSearch}%`
+        )
+      },
+      {
+        message: Sequelize.where(
+          Sequelize.fn("LOWER", Sequelize.col("message")),
+          "LIKE",
+          `%${normalizedSearch}%`
         )
       }
-    ],
-    companyId: {
-      [Op.eq]: companyId
-    },
-    userId: {
-      [Op.eq]: userId
-    }
-  };
+    ];
+  }
 
-  const limit = 20;
+  const limit = 100;
   const offset = limit * (+pageNumber - 1);
 
   const { count, rows: records } = await QuickMessage.findAndCountAll({

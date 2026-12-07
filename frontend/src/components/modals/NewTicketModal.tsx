@@ -3,7 +3,7 @@ import { X, Search, Phone, User, Layers, Smartphone, Loader2, ArrowRight } from 
 import api from "../../services/api";
 import { useTickets } from "../../context/TicketsContext";
 import { useEscapeKey } from "../common/useEscapeKey";
-import type { Contact } from "../../types";
+import type { Contact, Ticket } from "../../types";
 
 export const NewTicketModal: React.FC = () => {
   const {
@@ -13,6 +13,8 @@ export const NewTicketModal: React.FC = () => {
     whatsapps,
     selectedWhatsappId,
     openOrCreateTicket,
+    preselectedContactForNewTicket,
+    setPreselectedContactForNewTicket,
   } = useTickets();
 
   useEscapeKey(() => setActiveModal(null), activeModal === "newTicket");
@@ -21,6 +23,16 @@ export const NewTicketModal: React.FC = () => {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
+
+  const [detectingOrigin, setDetectingOrigin] = useState(false);
+  const [detectedOrigin, setDetectedOrigin] = useState<{
+    whatsappId?: number;
+    whatsappName?: string;
+    queueId?: number;
+    queueName?: string;
+    hasActiveTicket?: boolean;
+    activeTicketId?: number;
+  } | null>(null);
 
   // New contact manual inputs if not found
   const [manualName, setManualName] = useState("");
@@ -35,6 +47,65 @@ export const NewTicketModal: React.FC = () => {
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    if (preselectedContactForNewTicket && activeModal === "newTicket") {
+      setSelectedContact(preselectedContactForNewTicket);
+      setSearch(preselectedContactForNewTicket.name);
+      setPreselectedContactForNewTicket(null);
+    }
+  }, [preselectedContactForNewTicket, activeModal]);
+
+  useEffect(() => {
+    if (!selectedContact?.id) {
+      setDetectedOrigin(null);
+      return;
+    }
+
+    let isMounted = true;
+    setDetectingOrigin(true);
+
+    api
+      .get<{ tickets: Ticket[] }>("/tickets", {
+        params: { contactId: selectedContact.id, showAll: "true" },
+      })
+      .then(({ data }) => {
+        if (!isMounted) return;
+        const list = data?.tickets || [];
+        if (list.length > 0) {
+          const sorted = [...list].sort((a, b) => b.id - a.id);
+          const active = sorted.find((t) => t.status === "open" || t.status === "pending");
+          const last = sorted[0];
+
+          const originW = whatsapps.find((w) => w.id === last.whatsappId);
+          const originQ = queues.find((q) => q.id === last.queueId);
+
+          if (last.whatsappId) setWhatsappId(last.whatsappId);
+          if (last.queueId) setQueueId(last.queueId);
+
+          setDetectedOrigin({
+            whatsappId: last.whatsappId || undefined,
+            whatsappName: originW?.name || (last.whatsappId ? `Conexão #${last.whatsappId}` : undefined),
+            queueId: last.queueId || undefined,
+            queueName: originQ?.name || (last.queueId ? `Fila #${last.queueId}` : undefined),
+            hasActiveTicket: Boolean(active),
+            activeTicketId: active?.id,
+          });
+        } else {
+          setDetectedOrigin(null);
+        }
+      })
+      .catch((err) => {
+        console.warn("Could not check origin tickets for contact:", err);
+      })
+      .finally(() => {
+        if (isMounted) setDetectingOrigin(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedContact?.id, whatsapps, queues]);
 
   useEffect(() => {
     if (queues.length > 0 && !queueId) {
@@ -241,10 +312,42 @@ export const NewTicketModal: React.FC = () => {
                     setSelectedContact(null);
                     setSearch("");
                   }}
-                  className="text-xs text-red-500 hover:underline"
+                  className="text-xs text-red-500 hover:underline cursor-pointer"
                 >
                   Alterar
                 </button>
+              </div>
+            )}
+
+            {/* Detecting Origin Loading State */}
+            {detectingOrigin && (
+              <div className="mt-2 p-2.5 rounded-xl bg-gray-50 dark:bg-whatsapp-dark-hover/60 border border-whatsapp-light-border dark:border-whatsapp-dark-border flex items-center gap-2 text-xs text-gray-500">
+                <Loader2 size={13} className="animate-spin text-whatsapp-green" />
+                <span>Identificando linha de origem do contato...</span>
+              </div>
+            )}
+
+            {/* Detected Origin Badge */}
+            {detectedOrigin && (
+              <div className="mt-2 p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-700 dark:text-purple-300 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-bold">✨ Origem detectada:</span>
+                  {detectedOrigin.whatsappName && (
+                    <span className="font-semibold bg-purple-500/15 px-2 py-0.5 rounded-md">
+                      Linha: {detectedOrigin.whatsappName}
+                    </span>
+                  )}
+                  {detectedOrigin.queueName && (
+                    <span className="font-semibold bg-purple-500/15 px-2 py-0.5 rounded-md">
+                      Fila: {detectedOrigin.queueName}
+                    </span>
+                  )}
+                </div>
+                {detectedOrigin.hasActiveTicket && (
+                  <span className="text-[10px] bg-green-500/20 text-green-700 dark:text-green-300 px-2 py-0.5 rounded-md font-bold shrink-0">
+                    Chamado já aberto
+                  </span>
+                )}
               </div>
             )}
           </div>

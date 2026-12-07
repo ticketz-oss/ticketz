@@ -9,6 +9,7 @@ interface AuthContextType {
   isAuth: boolean;
   login: (token: string, user: User, companyId: string) => void;
   logout: () => void;
+  updateSessionUser: (nextUser: User) => void;
   backendUrl: string;
   updateBackendUrl: (url: string) => void;
   privateLinesHidden: boolean;
@@ -93,10 +94,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     socketService.connect(companyId, token);
   };
 
+  const updateSessionUser = (nextUser: User) => {
+    try {
+      localStorage.setItem("user", JSON.stringify(nextUser));
+    } catch {}
+    setUser(nextUser);
+  };
+
   const logout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     localStorage.removeItem("companyId");
+    localStorage.removeItem("impersonated");
     setUser(null);
     socketService.disconnect();
   };
@@ -109,6 +118,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAuth: !!user,
         login,
         logout,
+        updateSessionUser,
         backendUrl: backendUrlState,
         updateBackendUrl,
         privateLinesHidden,

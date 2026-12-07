@@ -18,6 +18,9 @@ import {
   Trash2,
   Ban,
   User,
+  AlertCircle,
+  Play,
+  X,
 } from "lucide-react";
 import type { Message } from "../../types";
 import { getBackendUrl } from "../../services/api";
@@ -41,6 +44,8 @@ interface MessageItemProps {
   onInfo?: (message: Message) => void;
   onShowHistory?: (message: Message) => void;
   onScrollToQuoted?: (messageId: string) => void;
+  searchHighlight?: string;
+  albumMessages?: Message[];
 }
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
@@ -57,6 +62,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onInfo,
   onShowHistory,
   onScrollToQuoted,
+  searchHighlight,
+  albumMessages,
 }) => {
   const { openOrCreateTicket, selectedTicket } = useTickets();
   const fromMe = message.fromMe;
@@ -66,6 +73,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [openUpwards, setOpenUpwards] = useState(false);
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const isAlbum = Boolean(albumMessages && albumMessages.length > 1);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const itemContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -100,13 +109,30 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
   const renderAck = (ack?: number) => {
     if (!fromMe) return null;
-    if (ack === 0) return <Clock size={13} className="text-gray-400 inline ml-1 shrink-0" />;
-    if (ack === 1) return <Check size={14} className="text-gray-400 inline ml-1 shrink-0" />;
-    if (ack === 2) return <CheckCheck size={14} className="text-gray-400 inline ml-1 shrink-0" />;
-    if (ack === 3 || ack === 4) {
+    if (ack === -1) {
+      return (
+        <span title="Erro ao enviar" className="inline-flex items-center ml-1 shrink-0">
+          <AlertCircle size={13} className="text-red-500" />
+        </span>
+      );
+    }
+    if (ack === undefined || ack === null || ack <= 1) {
+      // 0 / 1 = PENDING (not yet acknowledged by WhatsApp server)
+      return <Clock size={13} className="text-gray-400 inline ml-1 shrink-0" />;
+    }
+    if (ack === 2) {
+      // 2 = SERVER_ACK (sent to WhatsApp server: 1 gray check)
+      return <Check size={14} className="text-gray-400 inline ml-1 shrink-0" />;
+    }
+    if (ack === 3) {
+      // 3 = DELIVERY_ACK (delivered to recipient device, NOT read: 2 gray checks)
+      return <CheckCheck size={14} className="text-gray-400 inline ml-1 shrink-0" />;
+    }
+    if (ack >= 4) {
+      // 4 = READ, 5 = PLAYED (2 blue checks)
       return <CheckCheck size={14} className="text-[#53bdeb] inline ml-1 shrink-0" />;
     }
-    return <Check size={14} className="text-gray-400 inline ml-1 shrink-0" />;
+    return <Clock size={13} className="text-gray-400 inline ml-1 shrink-0" />;
   };
 
   // Improved robust vCard parsing & multi-card extraction
@@ -309,6 +335,32 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     return "Documento";
   })();
 
+  const isViewOnce = React.useMemo(() => {
+    if ((message as any).isViewOnce) return true;
+    if (!message.dataJson) return false;
+    try {
+      const parsed = typeof message.dataJson === "string" ? JSON.parse(message.dataJson) : message.dataJson;
+      return Boolean(
+        parsed?.isViewOnce ||
+        parsed?.message?.viewOnceMessage ||
+        parsed?.message?.viewOnceMessageV2 ||
+        parsed?.message?.viewOnceMessageV2Extension ||
+        parsed?.message?.imageMessage?.viewOnce ||
+        parsed?.message?.videoMessage?.viewOnce ||
+        parsed?.message?.audioMessage?.viewOnce ||
+        parsed?.message?.viewOnceMessage?.message?.imageMessage?.viewOnce ||
+        parsed?.message?.viewOnceMessage?.message?.videoMessage?.viewOnce ||
+        parsed?.message?.viewOnceMessage?.message?.audioMessage?.viewOnce ||
+        parsed?.message?.viewOnceMessageV2?.message?.imageMessage?.viewOnce ||
+        parsed?.message?.viewOnceMessageV2?.message?.videoMessage?.viewOnce ||
+        parsed?.message?.viewOnceMessageV2?.message?.audioMessage?.viewOnce ||
+        parsed?.message?.viewOnceMessageV2Extension?.message?.audioMessage?.viewOnce
+      );
+    } catch {
+      return false;
+    }
+  }, [message.dataJson, (message as any).isViewOnce]);
+
   const handleCopy = () => {
     if (message.body) {
       navigator.clipboard.writeText(message.body);
@@ -380,7 +432,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 if (el) {
                   el.scrollIntoView({ behavior: "smooth", block: "center" });
                   el.classList.add("highlight-quote-flash");
-                  setTimeout(() => el.classList.remove("highlight-quote-flash"), 1600);
+                  setTimeout(() => el.classList.remove("highlight-quote-flash"), 700);
                 } else if (onScrollToQuoted) {
                   onScrollToQuoted(targetId);
                 }
@@ -393,7 +445,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               {message.quotedMsg.contact?.name || "Mensagem"}
             </span>
             <div className="text-gray-600 dark:text-gray-400 line-clamp-2">
-              <WhatsAppFormattedText text={message.quotedMsg.body} />
+              <WhatsAppFormattedText
+                text={
+                  (message.quotedMsg as any)?.mediaType === "album" ||
+                  message.quotedMsg.body === "unsupported message: albumMessage" ||
+                  (!message.quotedMsg.body && (message.quotedMsg as any)?.dataJson?.includes('"albumMessage"'))
+                    ? "🖼️ Álbum de mídias"
+                    : message.quotedMsg.body
+                }
+              />
             </div>
           </div>
         )}
@@ -403,6 +463,27 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400 italic text-[11px] mb-1">
             <Ban size={13} className="text-red-400 shrink-0" />
             <span>Esta mensagem foi apagada</span>
+          </div>
+        )}
+
+        {/* View Once Badge */}
+        {isViewOnce && (
+          <div className="flex items-center gap-1.5 w-fit mb-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-[11px] font-semibold select-none">
+            <div className="w-3.5 h-3.5 rounded-full border border-current flex items-center justify-center text-[9px] font-bold leading-none">1</div>
+            <span>{hasMediaUrl ? "Visualização única salva" : "Visualização única"}</span>
+          </div>
+        )}
+
+        {/* View Once Unavailable Media Notice (WhatsApp server-side restriction) */}
+        {isViewOnce && !hasMediaUrl && (
+          <div className="flex items-center gap-2.5 p-2 mb-1 bg-black/10 dark:bg-black/25 rounded-lg border border-amber-500/20 text-xs select-none">
+            <div className="w-7 h-7 rounded-full bg-amber-500/20 text-amber-500 flex items-center justify-center font-bold text-xs shrink-0">
+              1
+            </div>
+            <div className="flex flex-col">
+              <span className="font-semibold text-gray-200">Foto de visualização única</span>
+              <span className="text-[10px] text-gray-400 leading-tight">Abra no celular conectado (por segurança, a Meta não envia o arquivo para sessões Web)</span>
+            </div>
           </div>
         )}
 
@@ -424,8 +505,123 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         )}
 
+        {/* Media: WhatsApp-style Album Mosaic */}
+        {isAlbum && albumMessages && (
+          <div className="mb-1.5 w-[240px] sm:w-[290px]">
+            <div className="grid grid-cols-2 gap-1 rounded-lg overflow-hidden">
+              {albumMessages.slice(0, 4).map((item, idx) => {
+                const url = getFullMediaUrl(item.mediaUrl);
+                const isVid =
+                  item.mediaType === "video" ||
+                  Boolean(item.mediaUrl?.match(/\.(mp4|mov|webm|mkv)$/i));
+                const isLastExtra = idx === 3 && albumMessages.length > 4;
+                const extraCount = albumMessages.length - 4;
+                const spanFull = albumMessages.length === 3 && idx === 0;
+
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => {
+                      if (isVid) {
+                        setPreviewVideoUrl(url);
+                      } else {
+                        onOpenImageModal(url);
+                      }
+                    }}
+                    className={`relative cursor-pointer overflow-hidden bg-black/10 dark:bg-black/30 group/tile ${
+                      spanFull ? "col-span-2 aspect-[16/10]" : "aspect-square"
+                    }`}
+                  >
+                    {isVid ? (
+                      <>
+                        <video
+                          src={url}
+                          className="w-full h-full object-cover"
+                          preload="metadata"
+                        />
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover/tile:bg-black/35 transition">
+                          <div className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center shadow">
+                            <Play size={16} className="ml-0.5 fill-white" />
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <img
+                        src={url}
+                        alt={`Mídia ${idx + 1}`}
+                        draggable={false}
+                        className="w-full h-full object-cover group-hover/tile:scale-[1.03] transition duration-200"
+                      />
+                    )}
+                    {isLastExtra ? (
+                      <div className="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-xl select-none backdrop-blur-[1px]">
+                        +{extraCount}
+                      </div>
+                    ) : (
+                      <>
+                        {onReply && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onReply(item);
+                            }}
+                            className="absolute top-1.5 left-1.5 p-1.5 rounded-full bg-black/60 hover:bg-whatsapp-green text-white opacity-0 group-hover/tile:opacity-100 transition shadow cursor-pointer z-10"
+                            title="Responder esta imagem"
+                          >
+                            <Reply size={13} />
+                          </button>
+                        )}
+                        {(() => {
+                          const cap = (item.body || "").trim();
+                          const isReal =
+                            cap &&
+                            cap !== "📷 Imagem" &&
+                            cap !== "🎥 Vídeo" &&
+                            !cap.startsWith("🖼️ Álbum") &&
+                            !cap.match(/^\*[^*]+:\*$/);
+                          if (!isReal) return null;
+                          return (
+                            <div className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[10px] px-1.5 py-0.5 truncate pointer-events-none">
+                              {cap}
+                            </div>
+                          );
+                        })()}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Lightweight Video Lightbox Modal for Album Videos */}
+        {previewVideoUrl && (
+          <div
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setPreviewVideoUrl(null)}
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewVideoUrl(null)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+              title="Fechar vídeo"
+            >
+              <X size={22} />
+            </button>
+            <video
+              src={previewVideoUrl}
+              controls
+              autoPlay
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-[85vh] rounded-xl shadow-2xl"
+            />
+          </div>
+        )}
+
         {/* Media: Image (drag disabled) */}
-        {isImage && (
+        {!isAlbum && isImage && (
           <div className="mb-1 cursor-pointer overflow-hidden rounded">
             <img
               src={getFullMediaUrl(message.mediaUrl)}
@@ -438,7 +634,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
 
         {/* Media: Video */}
-        {isVideo && (
+        {!isAlbum && isVideo && (
           <div className="mb-1 rounded overflow-hidden">
             <video
               src={getFullMediaUrl(message.mediaUrl)}
@@ -605,10 +801,21 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
 
         {/* Plain text / caption */}
-        {!isVCard && !pixInfo && !locationInfo && message.body && !isAudio && (() => {
-          const trimmed = message.body.trim();
+        {!isVCard && !pixInfo && !locationInfo && !isAudio && (() => {
+          const displayBody = isAlbum && albumMessages
+            ? (albumMessages
+                .map((m) => (m.body || "").trim())
+                .find((b) => b && !b.match(/^\*[^*]+:\*$/) && b !== "📷 Imagem" && b !== "🎥 Vídeo" && !b.startsWith("🖼️ Álbum")) || "")
+            : (message.body || "");
+
+          const trimmed = displayBody.trim();
+          if (!trimmed) return null;
+          // Hide placeholder caption when card is already shown
+          if (isViewOnce && !hasMediaUrl && trimmed.includes("visualização única")) {
+            return null;
+          }
           // Hide bare signatures if this message is an attachment
-          if ((isDocument || isImage || isVideo) && trimmed.match(/^\*[^*]+:\*$/)) {
+          if ((isDocument || isImage || isVideo || isAlbum) && trimmed.match(/^\*[^*]+:\*$/)) {
             return null;
           }
           // If this is a document and body is identical to the filename or documentName, don't duplicate it as caption
@@ -617,7 +824,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           }
           return (
             <div className={message.isDeleted ? "line-through opacity-60 italic text-gray-500 dark:text-gray-400" : ""}>
-              <WhatsAppFormattedText text={message.body} />
+              <WhatsAppFormattedText text={displayBody} highlight={searchHighlight} />
             </div>
           );
         })()}

@@ -35,6 +35,7 @@ interface MessageInputProps {
   replyingMessage?: Message | null;
   onCancelReply?: () => void;
   onMessageSent: () => void;
+  onEditLastMessage?: () => void;
 }
 
 export const MessageInput: React.FC<MessageInputProps> = ({
@@ -44,6 +45,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   replyingMessage,
   onCancelReply,
   onMessageSent,
+  onEditLastMessage,
 }) => {
   const { user } = useAuth();
   const { setSearchQuery, setActiveModal } = useTickets();
@@ -328,14 +330,37 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }, [ticketId]);
 
   useEffect(() => {
+    if (replyingMessage) {
+      setTimeout(() => {
+        textareaRef.current?.focus();
+      }, 30);
+    }
+  }, [replyingMessage]);
+
+  useEffect(() => {
     if (text.startsWith("/")) {
-      setShowQuickModal(true);
+      if (!showQuickModal) {
+        setShowQuickModal(true);
+        fetchQuickMessages();
+      }
       setSelectedQuickIndex(0);
-      fetchQuickMessages();
     } else {
       setShowQuickModal(false);
     }
   }, [text]);
+
+  // Allow selecting a quick message directly from QuickMessagesModal
+  useEffect(() => {
+    const onSelectQuickEvent = (e: CustomEvent<{ id: number; shortcode: string; message: string }>) => {
+      if (e.detail) {
+        handleSelectQuick(e.detail);
+      }
+    };
+    window.addEventListener("chatv2:select-quick-message", onSelectQuickEvent as EventListener);
+    return () => {
+      window.removeEventListener("chatv2:select-quick-message", onSelectQuickEvent as EventListener);
+    };
+  });
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setText(e.target.value);
@@ -509,10 +534,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       const payload: any = {
         body: JSON.stringify({
           location: locData || {
-            degreesLatitude: -23.55052,
-            degreesLongitude: -46.633308,
-            name: "Localização",
-            address: "Endereço da Empresa",
+            degreesLatitude: -24.0274,
+            degreesLongitude: -52.3524,
+            name: "RP Assistência Especializada em Informática",
+            address: "R. Iguatemi, 281 - Conj. Hab. Parigot de Souza, Campo Mourão - PR, 87310-646, Brasil",
           },
         }),
         fromMe: true,
@@ -580,9 +605,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }, 10);
   };
 
-  const handleSendMediaBundle = async (items: MediaUploadItem[], captionText: string) => {
+  const handleSendMediaBundle = async (items: MediaUploadItem[], captionText: string, isViewOnce?: boolean) => {
     const formData = new FormData();
     formData.append("fromMe", "true");
+
+    if (isViewOnce) {
+      formData.append("isViewOnce", "true");
+    }
 
     let rawCaption = captionText.trim();
     if (rawCaption && signMessage && user?.name) {
@@ -920,12 +949,23 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
   };
 
-  const filteredQuick = quickMessages.filter((q) => {
-    const search = text.replace(/^\//, "").trim().toLowerCase();
+  const normalizeQuick = (s: string) =>
+    (s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+
+  const deduplicatedQuick = quickMessages.filter((q, idx, arr) => {
+    const key = `${normalizeQuick(q.shortcode)}::${(q.message || "").trim()}`;
+    return arr.findIndex((other) => `${normalizeQuick(other.shortcode)}::${(other.message || "").trim()}` === key) === idx;
+  });
+
+  const filteredQuick = deduplicatedQuick.filter((q) => {
+    const search = normalizeQuick(text.replace(/^\//, ""));
     if (!search) return true;
-    const sc = (q.shortcode || "").toLowerCase().trim();
-    const msg = (q.message || "").toLowerCase();
-    return sc.includes(search) || msg.includes(search);
+    const sc = normalizeQuick(q.shortcode);
+    return sc.startsWith(search);
   });
 
   return (
@@ -1115,7 +1155,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             return (
               <div
                 key={q.id}
-                onClick={() => handleSelectQuick(q)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelectQuick(q);
+                }}
                 className={`px-3 py-2 text-xs rounded-lg cursor-pointer flex flex-col transition ${
                   isSelected
                     ? "bg-[#00a884]/15 border border-[#00a884]/30 dark:bg-[#00a884]/20"
@@ -1296,6 +1339,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                       setShowQuickModal(false);
                       return;
                     }
+                  }
+
+                  if (e.key === "ArrowUp" && !text) {
+                    e.preventDefault();
+                    onEditLastMessage?.();
+                    return;
                   }
 
                   if (e.key === "Enter" && !e.shiftKey) {

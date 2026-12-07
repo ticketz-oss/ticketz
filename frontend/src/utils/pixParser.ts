@@ -78,13 +78,18 @@ export function parsePixInfo(message: { body?: string; dataJson?: string }): Pix
     }
 
     // 2c. Formatted text (e.g. *Chave Pix:* 12345678000199 or Chave Pix: 12345678000199)
-    const pixMatch = trimmed.match(/(?:(?:Chave Pix|chave pix|CHAVE PIX)[:\s*]+)([^\n\r*]+)/i);
+    const pixMatch = trimmed.match(/(?:^|\n)\*?\s*Chave Pix\s*\*?\s*:\*?\s*([^\n\r*]+)/i);
     if (pixMatch) {
       const key = pixMatch[1].trim();
-      const titularMatch = trimmed.match(/(?:(?:Titular|Nome|Razão Social)[:\s*]+)([^\n\r*]+)/i);
-      const tipoMatch = trimmed.match(/(?:(?:Tipo)[:\s*]+)([^\n\r*]+)/i);
+      const digits = key.replace(/\D/g, "");
+      const isPhoneOrDoc = /^[+\d\s()./-]+$/.test(key) && (digits.length === 11 || digits.length === 14 || (digits.length >= 10 && digits.length <= 13));
+      const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(key);
+      const isEvp = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key);
 
-      if (key && key.length >= 3) {
+      if (isPhoneOrDoc || isEmail || isEvp) {
+        const titularMatch = trimmed.match(/(?:(?:Titular|Nome|Razão Social)\s*\*?\s*:\*?\s*)([^\n\r*]+)/i);
+        const tipoMatch = trimmed.match(/(?:(?:Tipo)\s*\*?\s*:\*?\s*)([^\n\r*]+)/i);
+
         return {
           merchantName: titularMatch ? titularMatch[1].trim() : "Beneficiário",
           key: key,

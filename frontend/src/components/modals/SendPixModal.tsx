@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { X, Send, AlertCircle } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { X, Send, AlertCircle, RotateCcw } from "lucide-react";
 import { useEscapeKey } from "../common/useEscapeKey";
 
 interface SendPixModalProps {
@@ -8,14 +8,45 @@ interface SendPixModalProps {
   onSend: (pixData: { key: string; keyType: string; merchantName: string }) => Promise<void>;
 }
 
+const DEFAULT_KEY_TYPE = "CNPJ";
+const DEFAULT_KEY = "20444603000190";
+const DEFAULT_NAME = "RP Assistência Especializada em Informática";
+
 export const SendPixModal: React.FC<SendPixModalProps> = ({ isOpen, onClose, onSend }) => {
   useEscapeKey(onClose, isOpen);
 
-  const [keyType, setKeyType] = useState<string>("CNPJ");
-  const [key, setKey] = useState<string>("");
-  const [merchantName, setMerchantName] = useState<string>("");
+  const [keyType, setKeyType] = useState<string>(() => {
+    return localStorage.getItem("chatv2_pix_key_type") || DEFAULT_KEY_TYPE;
+  });
+  const [key, setKey] = useState<string>(() => {
+    return localStorage.getItem("chatv2_pix_key") || DEFAULT_KEY;
+  });
+  const [merchantName, setMerchantName] = useState<string>(() => {
+    return localStorage.getItem("chatv2_pix_merchant_name") || DEFAULT_NAME;
+  });
   const [sending, setSending] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
+
+  useEffect(() => {
+    if (isOpen) {
+      setErrorMessage("");
+      const savedKey = localStorage.getItem("chatv2_pix_key") || DEFAULT_KEY;
+      const savedType = localStorage.getItem("chatv2_pix_key_type") || DEFAULT_KEY_TYPE;
+      const savedName = localStorage.getItem("chatv2_pix_merchant_name") || DEFAULT_NAME;
+      setKey(savedKey);
+      setKeyType(savedType);
+      setMerchantName(savedName);
+    }
+  }, [isOpen]);
+
+  const handleResetDefault = () => {
+    setKeyType(DEFAULT_KEY_TYPE);
+    setKey(DEFAULT_KEY);
+    setMerchantName(DEFAULT_NAME);
+    localStorage.setItem("chatv2_pix_key_type", DEFAULT_KEY_TYPE);
+    localStorage.setItem("chatv2_pix_key", DEFAULT_KEY);
+    localStorage.setItem("chatv2_pix_merchant_name", DEFAULT_NAME);
+  };
 
   if (!isOpen) return null;
 
@@ -27,10 +58,19 @@ export const SendPixModal: React.FC<SendPixModalProps> = ({ isOpen, onClose, onS
       return;
     }
 
+    let cleanKey = key.trim();
+    if (keyType === "CNPJ" || keyType === "CPF") {
+      cleanKey = cleanKey.replace(/\D/g, "");
+    }
+
     setSending(true);
     try {
+      localStorage.setItem("chatv2_pix_key_type", keyType);
+      localStorage.setItem("chatv2_pix_key", cleanKey);
+      localStorage.setItem("chatv2_pix_merchant_name", merchantName.trim());
+
       await onSend({
-        key: key.trim(),
+        key: cleanKey,
         keyType,
         merchantName: merchantName.trim(),
       });
@@ -87,9 +127,21 @@ export const SendPixModal: React.FC<SendPixModalProps> = ({ isOpen, onClose, onS
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           <div>
-            <label className="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Tipo de Chave
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-semibold text-gray-700 dark:text-gray-300">
+                Tipo de Chave
+              </label>
+              {(key !== DEFAULT_KEY || merchantName !== DEFAULT_NAME || keyType !== DEFAULT_KEY_TYPE) && (
+                <button
+                  type="button"
+                  onClick={handleResetDefault}
+                  className="text-[10px] text-[#00a884] hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw size={10} />
+                  Restaurar padrão RP
+                </button>
+              )}
+            </div>
             <select
               value={keyType}
               onChange={(e) => setKeyType(e.target.value)}

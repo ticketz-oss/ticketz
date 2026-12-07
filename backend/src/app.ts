@@ -45,7 +45,14 @@ app.use(cookieParser());
 app.use(express.json({ limit: "10mb" }));
 app.use(Sentry.Handlers.requestHandler());
 app.get("/public/*", (req, res) => {
-  const filePath = path.join(uploadConfig.directory, req.params[0]);
+  const publicRoot = path.resolve(uploadConfig.directory);
+  const filePath = path.resolve(publicRoot, req.params[0] || "");
+  if (
+    filePath !== publicRoot &&
+    !filePath.startsWith(publicRoot + path.sep)
+  ) {
+    return res.status(403).end();
+  }
 
   if (filePath.endsWith(".aac")) {
     res.setHeader("Content-Type", "audio/aac");
@@ -58,6 +65,13 @@ app.get("/public/*", (req, res) => {
     return res.sendFile(filePath, err => {
       if (err) {
         const sysErr = err as SystemError;
+        if (res.headersSent) {
+          logger.debug(
+            { err },
+            `Client closed before inline file finished ${req.params[0]}: ${sysErr.message}`
+          );
+          return;
+        }
         if (sysErr.code === "ENOENT") {
           res.status(404).end();
         } else {
@@ -73,6 +87,13 @@ app.get("/public/*", (req, res) => {
 
   res.download(filePath, (err: SystemError) => {
     if (err) {
+      if (res.headersSent) {
+        logger.debug(
+          { err },
+          `Client closed before download finished ${req.params[0]}: ${err.message}`
+        );
+        return;
+      }
       if (err.code === "ENOENT") {
         res.status(404).end();
       } else {
@@ -99,6 +120,13 @@ app.use(routes);
 
 app.use(Sentry.Handlers.errorHandler());
 app.use(async (err: Error, req: Request, res: Response, _: NextFunction) => {
+  if (res.headersSent) {
+    logger.warn(
+      { err, method: req.method, url: req.originalUrl },
+      "Express error after headers already sent"
+    );
+    return;
+  }
   if (err instanceof AppError) {
     logger[err.level](err);
     return res.status(err.statusCode).json({ error: err.message });

@@ -8,7 +8,7 @@ interface MediaPreviewModalProps {
   files: File[];
   isOpen: boolean;
   onClose: () => void;
-  onSend: (items: MediaUploadItem[], caption: string) => Promise<void>;
+  onSend: (items: MediaUploadItem[], caption: string, isViewOnce?: boolean) => Promise<void>;
 }
 
 export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
@@ -24,6 +24,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
   const [caption, setCaption] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isEditingImage, setIsEditingImage] = useState(false);
+  const [isViewOnce, setIsViewOnce] = useState(false);
 
   const createItemFromFile = (file: File, idx: number): MediaUploadItem => {
     const type = file.type.startsWith("image/")
@@ -90,6 +91,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
       setItems([]);
       setCurrentIndex(0);
       setCaption("");
+      setIsViewOnce(false);
       return;
     }
 
@@ -142,7 +144,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
         }
       });
       const uniqueItems = Array.from(uniqueItemsMap.values());
-      await onSend(uniqueItems, caption);
+      await onSend(uniqueItems, caption, isViewOnce);
       onClose();
     } catch (err: any) {
       console.error("Error sending media bundle:", err);
@@ -254,6 +256,30 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
             className="flex-1 bg-whatsapp-dark-hover border border-whatsapp-dark-border rounded-full px-5 py-2.5 text-sm text-whatsapp-dark-text placeholder-gray-400 focus:outline-none focus:border-whatsapp-green transition"
             autoFocus
           />
+
+          {/* WhatsApp View Once (Visualização Única) Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsViewOnce((prev) => !prev)}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all select-none shrink-0 cursor-pointer ${
+              isViewOnce
+                ? "bg-whatsapp-green text-white shadow-md ring-2 ring-whatsapp-green/40 scale-105"
+                : "bg-whatsapp-dark-hover text-gray-400 hover:text-gray-200 border border-whatsapp-dark-border"
+            }`}
+            title={
+              isViewOnce
+                ? "Visualização única ATIVADA: O destinatário só poderá abrir 1 vez no WhatsApp (no ChatV2 você poderá rever sempre)"
+                : "Definir como visualização única no WhatsApp"
+            }
+          >
+            <div
+              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center font-bold text-xs leading-none ${
+                isViewOnce ? "border-white" : "border-gray-400"
+              }`}
+            >
+              1
+            </div>
+          </button>
 
           <button
             onClick={handleSend}

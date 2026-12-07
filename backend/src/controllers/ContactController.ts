@@ -16,9 +16,6 @@ import CheckContactNumber, {
   IOnWhatsapp
 } from "../services/WbotServices/CheckNumber";
 import AppError from "../errors/AppError";
-import SimpleListService, {
-  SearchContactParams
-} from "../services/ContactServices/SimpleListService";
 import ContactCustomField from "../models/ContactCustomField";
 
 import { logger } from "../utils/logger";
@@ -213,15 +210,6 @@ export const remove = async (
   );
 
   return res.status(200).json({ message: "Contact deleted" });
-};
-
-export const list = async (req: Request, res: Response): Promise<Response> => {
-  const { name } = req.query as unknown as SearchContactParams;
-  const { companyId } = req.user;
-
-  const contacts = await SimpleListService({ name, companyId });
-
-  return res.json(contacts);
 };
 
 export const storeTag = async (

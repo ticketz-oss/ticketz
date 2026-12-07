@@ -41,10 +41,10 @@ export const MessageInfoModal: React.FC<MessageInfoModalProps> = ({ message, onC
     }
   };
 
-  const ack = message.ack ?? (message.fromMe ? 1 : 3);
-  const isRead = ack >= 3;
-  const isDelivered = ack >= 2;
-  const isSent = ack >= 1;
+  const ack = message.ack ?? (message.fromMe ? 1 : 4);
+  const isRead = ack >= 4;       // Baileys: 4 = READ, 5 = PLAYED
+  const isDelivered = ack >= 3;  // Baileys: 3 = DELIVERY_ACK
+  const isSent = ack >= 2;       // Baileys: 2 = SERVER_ACK
 
   // Timestamps
   const sentTime = formatStatusTime(message.createdAt);

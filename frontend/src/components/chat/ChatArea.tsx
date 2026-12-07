@@ -7,7 +7,7 @@ import { useTickets } from "../../context/TicketsContext";
 import api from "../../services/api";
 import socketService from "../../services/socket";
 import type { Message, MediaUploadItem } from "../../types";
-import { Shield, MessageSquare, UploadCloud, Clock, CheckCircle2, RotateCcw, Loader2, Mic, ChevronDown } from "lucide-react";
+import { Shield, MessageSquare, UploadCloud, Clock, CheckCircle2, RotateCcw, Loader2, Mic, ChevronDown, Search, X, ChevronUp } from "lucide-react";
 import MediaPreviewModal from "../common/MediaPreviewModal";
 import { ImageLightboxModal } from "../common/ImageLightboxModal";
 import { PdfViewerModal } from "../common/PdfViewerModal";
@@ -26,6 +26,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
   const {
     selectedTicket,
     queues,
+    acceptTicket,
     reopenTicket,
     presences,
     zoomedImage,
@@ -34,10 +35,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
     setPdfModalData,
     droppedFiles,
     setDroppedFiles,
+    targetMessageId,
+    setTargetMessageId,
   } = useTickets();
   const { settings, getMediaUrl } = useSettingsContext();
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const [spyForbidden, setSpyForbidden] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
 
@@ -57,6 +61,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
   const [isScrollingDate, setIsScrollingDate] = useState<boolean>(false);
   const scrollDateTimeoutRef = useRef<any>(null);
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
+
+  // In-Chat Search States
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [chatSearchMatches, setChatSearchMatches] = useState<{ id: string; ticketId: number; body: string; createdAt: string }[]>([]);
+  const [chatSearchIdx, setChatSearchIdx] = useState(0);
+  const [chatSearching, setChatSearching] = useState(false);
+  const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   const INITIAL_VISIBLE_COUNT = 60;
   const BATCH_SIZE = 50;
@@ -85,6 +97,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
     setHistoryMessage(null);
     setEditingMessage(null);
     setVisibleLimit(INITIAL_VISIBLE_COUNT);
+    setChatSearchOpen(false);
+    setChatSearchQuery("");
+    setChatSearchMatches([]);
+    setChatSearchIdx(0);
 
     if (!selectedTicket?.id) {
       setMessages([]);
@@ -92,15 +108,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
     }
 
     setLoading(true);
+    setSpyForbidden(false);
     socketService.joinChat(selectedTicket.id);
 
     let isMounted = true;
+    let blockedBy403 = false;
 
     // 1. Load current ticket messages immediately for instant display
     api
       .get<any>(`/messages/${selectedTicket.id}`)
       .then((res) => {
         if (!isMounted) return;
+        setSpyForbidden(false);
         const msgList = Array.isArray(res.data)
           ? res.data
           : Array.isArray(res.data?.messages)
@@ -110,13 +129,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
         setTimeout(() => scrollToBottom(false), 50);
       })
       .catch((err) => {
-        console.error("Error loading messages:", err);
+        if (isMounted && err?.response?.status === 403) {
+          blockedBy403 = true;
+          setSpyForbidden(true);
+          setMessages([]);
+        } else {
+          console.error("Error loading messages:", err);
+        }
       });
 
     // 2. Load complete contact history across all tickets in background
     loadContactMessagesHistory(selectedTicket, true, queues.map((q) => q.id))
       .then((fullList) => {
-        if (!isMounted) return;
+        if (!isMounted || blockedBy403) return;
         if (fullList.length > 0) {
           setMessages(fullList);
           setTimeout(() => scrollToBottom(false), 50);
@@ -135,17 +160,58 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
       isMounted = false;
       socketService.leaveChat(selectedTicket.id);
     };
-  }, [selectedTicket?.id]);
+  }, [selectedTicket?.id, selectedTicket?.status]);
+
+  const syncLatestMessages = async () => {
+    if (!selectedTicket?.id) return;
+    try {
+      const res = await api.get<any>(`/messages/${selectedTicket.id}`, {
+        params: { markAsRead: "false" },
+      });
+      const latestList: Message[] = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.messages)
+        ? res.data.messages
+        : [];
+      if (latestList.length === 0) return;
+      setMessages((prev) => {
+        const map = new Map<string, Message>();
+        for (const m of prev) map.set(String(m.id), m);
+        let changed = false;
+        for (const m of latestList) {
+          const existing = map.get(String(m.id));
+          if (
+            !existing ||
+            existing.ack !== m.ack ||
+            existing.body !== m.body ||
+            existing.isDeleted !== m.isDeleted ||
+            existing.isEdited !== m.isEdited
+          ) {
+            changed = true;
+          }
+          map.set(String(m.id), existing ? { ...existing, ...m } : m);
+        }
+        if (!changed) return prev;
+        return Array.from(map.values()).sort(
+          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+        );
+      });
+    } catch {}
+  };
 
   useEffect(() => {
     const socket = socketService.getSocket();
     const companyId = localStorage.getItem("companyId");
     if (!socket || !companyId || !selectedTicket?.id) return;
 
+    let lastHiddenAt = 0;
+
     const onAppMessage = (data: { action: string; message: Message; ticket: any }) => {
       const isMatch =
         data.message.ticketId === selectedTicket.id ||
-        (Boolean(selectedTicket.contactId) && data.ticket?.contactId === selectedTicket.contactId);
+        (Boolean(selectedTicket.contactId) &&
+          data.ticket?.contactId === selectedTicket.contactId &&
+          data.ticket?.whatsappId === selectedTicket.whatsappId);
 
       if (data.action === "create" && isMatch) {
         setMessages((prev) => {
@@ -160,10 +226,34 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
       }
     };
 
+    const onSocketReconnect = () => {
+      socketService.joinChat(selectedTicket.id);
+      syncLatestMessages();
+    };
+
+    const onVisibilityOrOnline = () => {
+      if (document.visibilityState === "hidden") {
+        lastHiddenAt = Date.now();
+        return;
+      }
+      const hiddenDuration = lastHiddenAt ? Date.now() - lastHiddenAt : 0;
+      if (!socket.connected || hiddenDuration > 15000) {
+        lastHiddenAt = 0;
+        socketService.ensureConnected();
+        syncLatestMessages();
+      }
+    };
+
     socket.on(`company-${companyId}-appMessage`, onAppMessage);
+    socket.on("connect", onSocketReconnect);
+    document.addEventListener("visibilitychange", onVisibilityOrOnline);
+    window.addEventListener("online", onVisibilityOrOnline);
 
     return () => {
       socket.off(`company-${companyId}-appMessage`, onAppMessage);
+      socket.off("connect", onSocketReconnect);
+      document.removeEventListener("visibilitychange", onVisibilityOrOnline);
+      window.removeEventListener("online", onVisibilityOrOnline);
     };
   }, [selectedTicket?.id]);
 
@@ -272,22 +362,56 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
     }
   };
 
-  // Separate reactions from visible messages
+  // Helper to detect WhatsApp album wrapper/stub messages (no actual media payload)
+  const isAlbumStubMessage = (msg: Message): boolean => {
+    if (msg.mediaType === "album") return true;
+    if (msg.body === "unsupported message: albumMessage") return true;
+    if (
+      !msg.mediaUrl &&
+      msg.dataJson &&
+      msg.dataJson.includes('"albumMessage"') &&
+      !msg.dataJson.includes('"extendedTextMessage"') &&
+      !msg.dataJson.includes('"conversation"')
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  // Separate reactions and album wrappers from visible messages
   const visibleMessages: Message[] = [];
   const reactionsMap: Record<string, string[]> = { ...localReactions };
 
-  messages.forEach((msg) => {
-    if (msg.mediaType === "reactionMessage") {
-      const targetId = msg.quotedMsgId || msg.quotedMsg?.id;
-      if (targetId && msg.body) {
-        if (!reactionsMap[targetId]) {
-          reactionsMap[targetId] = [];
-        }
-        if (!reactionsMap[targetId].includes(msg.body)) {
-          reactionsMap[targetId].push(msg.body);
-        }
+  const addReactionToMap = (rawTargetId?: string | null, emojiBody?: string | null) => {
+    if (!rawTargetId || !emojiBody || emojiBody === "reaction") return;
+    // Handle both exact message id and synthetic `${quotedId}-${ticketId}` cross-ticket ids
+    const cleanTargetId = rawTargetId.replace(/-\d+$/, "");
+    const targets = rawTargetId !== cleanTargetId ? [rawTargetId, cleanTargetId] : [rawTargetId];
+    for (const tId of targets) {
+      if (!reactionsMap[tId]) {
+        reactionsMap[tId] = [];
       }
-    } else {
+      if (!reactionsMap[tId].includes(emojiBody)) {
+        reactionsMap[tId].push(emojiBody);
+      }
+    }
+  };
+
+  messages.forEach((msg) => {
+    // 1. Collect reactions stored in message.replies (returned by ListMessagesService on load/reload)
+    const msgReplies = (msg as any).replies;
+    if (Array.isArray(msgReplies)) {
+      msgReplies.forEach((rep: any) => {
+        if (rep?.mediaType === "reactionMessage") {
+          addReactionToMap(rep.quotedMsgId || msg.id, rep.body);
+        }
+      });
+    }
+
+    // 2. Collect real-time standalone reactionMessage events arriving over WebSocket
+    if (msg.mediaType === "reactionMessage") {
+      addReactionToMap(msg.quotedMsgId || msg.quotedMsg?.id, msg.body);
+    } else if (!isAlbumStubMessage(msg)) {
       visibleMessages.push(msg);
     }
   });
@@ -297,6 +421,72 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
   const displayedMessages = hasOlderMessages
     ? visibleMessages.slice(-visibleLimit)
     : visibleMessages;
+
+  // Group MEDIA_ALBUM and rapid consecutive images/videos into WhatsApp-style mosaics
+  const getAlbumParentId = (msg: Message): string | null => {
+    if (!msg.dataJson) return null;
+    try {
+      const dj = typeof msg.dataJson === "string" ? JSON.parse(msg.dataJson) : msg.dataJson;
+      const mObj = dj?.message || dj;
+      const assoc = mObj?.messageContextInfo?.messageAssociation;
+      if (assoc?.associationType === "MEDIA_ALBUM" && assoc?.parentMessageKey?.id) {
+        return String(assoc.parentMessageKey.id);
+      }
+    } catch {}
+    return null;
+  };
+
+  const isMosaicCandidate = (msg: Message): boolean => {
+    if (!msg.mediaUrl || msg.isDeleted) return false;
+    const mt = (msg.mediaType || "").toLowerCase();
+    const isImgOrVid =
+      mt === "image" ||
+      mt === "video" ||
+      Boolean(msg.mediaUrl.match(/\.(png|jpe?g|gif|mp4|mov|webm|mkv)$/i));
+    if (!isImgOrVid) return false;
+    if (msg.dataJson?.includes('"viewOnce":true') || msg.dataJson?.includes('"viewOnceMessage')) {
+      return false;
+    }
+    return true;
+  };
+
+  const hasRealCaption = (msg: Message): boolean => {
+    const b = (msg.body || "").trim();
+    if (!b) return false;
+    if (b === "📷 Imagem" || b === "🎥 Vídeo" || b.startsWith("🖼️ Álbum")) return false;
+    if (b.match(/^\*[^*]+:\*$/)) return false;
+    return true;
+  };
+
+  const groupedMessages: Message[][] = [];
+  for (const msg of displayedMessages) {
+    if (isMosaicCandidate(msg) && groupedMessages.length > 0) {
+      const prevGroup = groupedMessages[groupedMessages.length - 1];
+      const prevMsg = prevGroup[prevGroup.length - 1];
+      if (
+        isMosaicCandidate(prevMsg) &&
+        prevMsg.fromMe === msg.fromMe &&
+        prevMsg.ticketId === msg.ticketId
+      ) {
+        const curParent = getAlbumParentId(msg);
+        const prevParent = getAlbumParentId(prevMsg);
+        const sameNativeAlbum = Boolean(curParent && curParent === prevParent);
+        const closeBurst =
+          !msg.quotedMsg &&
+          !prevMsg.quotedMsg &&
+          Math.abs(new Date(msg.createdAt).getTime() - new Date(prevMsg.createdAt).getTime()) <= 10000;
+
+        // Keep separate bubbles if multiple items carry their own individual captions
+        const multipleCaptions = hasRealCaption(msg) && prevGroup.some(hasRealCaption);
+
+        if ((sameNativeAlbum || closeBurst) && !multipleCaptions) {
+          prevGroup.push(msg);
+          continue;
+        }
+      }
+    }
+    groupedMessages.push([msg]);
+  }
 
   const handleTimelineScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const container = e.currentTarget;
@@ -353,20 +543,145 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
     }, 1500);
   };
 
-  const handleScrollToQuoted = (targetId: string) => {
+  const handleScrollToQuoted = async (targetId: string, fallbackTicketId?: number) => {
     const idx = visibleMessages.findIndex((m) => m.id === targetId);
     if (idx !== -1) {
-      const needed = totalVisible - idx + 10;
+      const needed = totalVisible - idx + 15;
       setVisibleLimit((prev) => Math.max(prev, needed));
       setTimeout(() => {
         const el = document.getElementById(`msg-${targetId}`);
         if (el) {
           el.scrollIntoView({ behavior: "smooth", block: "center" });
           el.classList.add("highlight-quote-flash");
-          setTimeout(() => el.classList.remove("highlight-quote-flash"), 1600);
+          setTimeout(() => el.classList.remove("highlight-quote-flash"), 700);
         }
-      }, 80);
+      }, 90);
+      return;
     }
+
+    // If message is older than loaded window, fetch context around it from backend
+    const tId = fallbackTicketId || selectedTicket?.id;
+    if (!tId) return;
+    try {
+      const res = await api.get<any>(`/messages/${tId}`, {
+        params: { aroundMessageId: targetId, markAsRead: "false" },
+      });
+      const aroundList: Message[] = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.messages)
+        ? res.data.messages
+        : [];
+      if (aroundList.length > 0) {
+        setMessages((prev) => {
+          const map = new Map<string, Message>();
+          for (const m of prev) map.set(String(m.id), m);
+          for (const m of aroundList) map.set(String(m.id), m);
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+          );
+        });
+        setVisibleLimit((prev) => Math.max(prev, 2000));
+        setTimeout(() => {
+          const el = document.getElementById(`msg-${targetId}`);
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            el.classList.add("highlight-quote-flash");
+            setTimeout(() => el.classList.remove("highlight-quote-flash"), 1800);
+          }
+        }, 160);
+      }
+    } catch (err) {
+      console.error("Error fetching context around message:", err);
+    }
+  };
+
+  // Jump to target message when opened from global sidebar search
+  useEffect(() => {
+    if (!targetMessageId || !selectedTicket?.id || loading) return;
+    if (targetMessageId.ticketId === selectedTicket.id) {
+      const mId = targetMessageId.messageId;
+      const tId = targetMessageId.ticketId;
+      setTargetMessageId(null);
+      setTimeout(() => {
+        handleScrollToQuoted(mId, tId);
+      }, 120);
+    }
+  }, [targetMessageId, selectedTicket?.id, loading]);
+
+  // Ctrl+F shortcut to open in-chat search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && selectedTicket?.id) {
+        e.preventDefault();
+        setChatSearchOpen(true);
+        setTimeout(() => chatSearchInputRef.current?.focus(), 40);
+      } else if (e.key === "Escape" && chatSearchOpen) {
+        setChatSearchOpen(false);
+        setChatSearchQuery("");
+        setChatSearchMatches([]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedTicket?.id, chatSearchOpen]);
+
+  // In-chat search backend query
+  useEffect(() => {
+    const q = chatSearchQuery.trim();
+    if (!chatSearchOpen || !q || !selectedTicket?.id) {
+      setChatSearchMatches([]);
+      setChatSearchIdx(0);
+      setChatSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setChatSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.get<{ messages: any[] }>("/messages/search", {
+          params: {
+            q,
+            ticketId: selectedTicket.id,
+            contactId: !selectedTicket.isGroup ? selectedTicket.contactId : undefined,
+            whatsappId: !selectedTicket.isGroup ? selectedTicket.whatsappId : undefined,
+            limit: 100,
+          },
+        });
+        if (cancelled) return;
+        const found = (res.data?.messages || []).map((m) => ({
+          id: String(m.id),
+          ticketId: Number(m.ticketId),
+          body: m.body || "",
+          createdAt: m.createdAt,
+        }));
+        setChatSearchMatches(found);
+        setChatSearchIdx(0);
+        if (found.length > 0) {
+          handleScrollToQuoted(found[0].id, found[0].ticketId);
+        }
+      } catch (err) {
+        console.error("In-chat search error:", err);
+      } finally {
+        if (!cancelled) setChatSearching(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [chatSearchQuery, chatSearchOpen, selectedTicket?.id]);
+
+  const navigateChatMatch = (direction: "older" | "newer") => {
+    if (chatSearchMatches.length === 0) return;
+    const nextIdx =
+      direction === "older"
+        ? (chatSearchIdx + 1) % chatSearchMatches.length
+        : (chatSearchIdx - 1 + chatSearchMatches.length) % chatSearchMatches.length;
+    setChatSearchIdx(nextIdx);
+    const match = chatSearchMatches[nextIdx];
+    handleScrollToQuoted(match.id, match.ticketId);
   };
 
   const getDateSeparatorLabel = (dateStr?: string): string => {
@@ -479,6 +794,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
         images={messages
           .filter((m) => m.mediaUrl && (m.mediaType === "image" || m.mediaUrl.match(/\.(png|jpe?g|webp)$/i)))
           .map((m) => getMediaUrl(m.mediaUrl))}
+        imageMeta={messages.reduce((acc, m) => {
+          if (m.mediaUrl && (m.mediaType === "image" || m.mediaUrl.match(/\.(png|jpe?g|webp)$/i))) {
+            const norm = getMediaUrl(m.mediaUrl)
+              .replace(/^https?:\/\/[^/]+/, "")
+              .replace(/^\/backend/, "")
+              .replace(/^\/public/, "")
+              .replace(/^\/+/, "");
+            acc[norm] = {
+              caption: hasRealCaption(m) ? m.body : undefined,
+              message: m,
+            };
+          }
+          return acc;
+        }, {} as Record<string, { caption?: string; message: Message }>)}
+        onReply={(msg) => setReplyingMessage(msg)}
         onClose={() => setZoomedImage(null)}
       />
 
@@ -494,7 +824,107 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
         ticket={selectedTicket}
         onBackMobile={onBackMobile}
         onOpenImageModal={(url) => setZoomedImage(url)}
+        searchOpen={chatSearchOpen}
+        onToggleSearch={() => {
+          setChatSearchOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              setTimeout(() => chatSearchInputRef.current?.focus(), 40);
+            } else {
+              setChatSearchQuery("");
+              setChatSearchMatches([]);
+            }
+            return next;
+          });
+        }}
       />
+
+      {/* In-Chat Search Bar (WhatsApp Web style) */}
+      {chatSearchOpen && (
+        <div className="px-3.5 py-2 bg-whatsapp-light-panel dark:bg-[#1f2c33] border-b border-whatsapp-light-border dark:border-whatsapp-dark-border flex items-center gap-2 z-10 shadow-xs animate-fadeIn">
+          <div className="relative flex-1 flex items-center">
+            <Search size={15} className="absolute left-3 text-gray-400 pointer-events-none" />
+            <input
+              ref={chatSearchInputRef}
+              type="text"
+              value={chatSearchQuery}
+              onChange={(e) => setChatSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  navigateChatMatch(e.shiftKey ? "newer" : "older");
+                }
+              }}
+              placeholder="Pesquisar mensagens nesta conversa..."
+              className="w-full pl-9 pr-8 py-1.5 rounded-lg bg-gray-100 dark:bg-[#111b21] border border-gray-200 dark:border-[#2a3942] text-xs text-whatsapp-light-text dark:text-whatsapp-dark-text placeholder-gray-400 focus:outline-hidden focus:ring-1 focus:ring-whatsapp-green transition"
+            />
+            {chatSearchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChatSearchQuery("");
+                  setChatSearchMatches([]);
+                  chatSearchInputRef.current?.focus();
+                }}
+                className="absolute right-2.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer"
+                title="Limpar busca"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          {/* Match counter */}
+          <div className="text-[11px] font-medium text-gray-500 dark:text-gray-400 min-w-[68px] text-center select-none">
+            {chatSearching ? (
+              <Loader2 size={14} className="animate-spin mx-auto text-whatsapp-green" />
+            ) : chatSearchQuery.trim() ? (
+              chatSearchMatches.length > 0 ? (
+                `${chatSearchIdx + 1} de ${chatSearchMatches.length}`
+              ) : (
+                "0 de 0"
+              )
+            ) : (
+              ""
+            )}
+          </div>
+
+          {/* Navigate Older / Newer */}
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              disabled={chatSearchMatches.length === 0}
+              onClick={() => navigateChatMatch("older")}
+              className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-[#2a3942] disabled:opacity-30 transition cursor-pointer"
+              title="Resultado anterior (mais antigo)"
+            >
+              <ChevronUp size={16} />
+            </button>
+            <button
+              type="button"
+              disabled={chatSearchMatches.length === 0}
+              onClick={() => navigateChatMatch("newer")}
+              className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-[#2a3942] disabled:opacity-30 transition cursor-pointer"
+              title="Próximo resultado (mais recente)"
+            >
+              <ChevronDown size={16} />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setChatSearchOpen(false);
+              setChatSearchQuery("");
+              setChatSearchMatches([]);
+            }}
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#2a3942] transition cursor-pointer"
+            title="Fechar busca (Esc)"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {/* Main Chat Body & Contact Drawer */}
       <div className="flex-1 flex overflow-hidden">
@@ -520,6 +950,27 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
             {loading ? (
               <div className="flex items-center justify-center h-32 text-xs text-gray-400">
                 Carregando histórico...
+              </div>
+            ) : spyForbidden ? (
+              <div className="flex flex-col items-center justify-center h-56 px-6 text-center gap-3">
+                <div className="p-3 rounded-2xl bg-amber-500/10 text-amber-500 border border-amber-500/20 max-w-sm space-y-2">
+                  <div className="flex items-center justify-center gap-1.5 font-semibold text-xs">
+                    <Shield size={15} />
+                    <span>Visualização prévia desabilitada</span>
+                  </div>
+                  <p className="text-[11px] text-gray-600 dark:text-[#8696a0]">
+                    Seu administrador restringiu espiar chamados pendentes. Aceite o atendimento para carregar o histórico.
+                  </p>
+                  {selectedTicket.status === "pending" && (
+                    <button
+                      type="button"
+                      onClick={() => acceptTicket(selectedTicket.id)}
+                      className="mt-1 px-4 py-1.5 rounded-xl bg-whatsapp-green hover:bg-whatsapp-green-dark text-white text-xs font-semibold transition cursor-pointer"
+                    >
+                      Aceitar Atendimento
+                    </button>
+                  )}
+                </div>
               </div>
             ) : displayedMessages.length === 0 ? (
               <div className="flex items-center justify-center h-48 text-xs text-gray-400">
@@ -550,8 +1001,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
                     </button>
                   </div>
                 )}
-                {displayedMessages.map((message, idx) => {
-                  const prevMsg = idx > 0 ? displayedMessages[idx - 1] : null;
+                {groupedMessages.map((group, idx) => {
+                  const message = group[0];
+                  const prevGroup = idx > 0 ? groupedMessages[idx - 1] : null;
+                  const prevMsg = prevGroup ? prevGroup[0] : null;
                   const currentDayKey = getDateKey(message.createdAt);
                   const prevDayKey = prevMsg ? getDateKey(prevMsg.createdAt) : null;
                   const isDateChanged = idx === 0 || (Boolean(currentDayKey) && currentDayKey !== prevDayKey);
@@ -581,7 +1034,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
                       )}
                       <MessageItem
                         message={message}
-                        reactions={reactionsMap[message.id] || []}
+                        albumMessages={group.length > 1 ? group : undefined}
+                        reactions={Array.from(
+                          new Set(group.flatMap((gm) => reactionsMap[gm.id] || []))
+                        )}
                         onOpenImageModal={(url) => setZoomedImage(url)}
                         onOpenPdfModal={(url, filename) => setPdfModalData({ url, filename })}
                         onReply={(msg) => setReplyingMessage(msg)}
@@ -591,6 +1047,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
                         onInfo={(msg) => setInfoMessage(msg)}
                         onShowHistory={(msg) => setHistoryMessage(msg)}
                         onScrollToQuoted={handleScrollToQuoted}
+                        searchHighlight={chatSearchOpen ? chatSearchQuery : undefined}
                       />
                     </div>
                   );
@@ -675,6 +1132,28 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
               onMessageSent={() => {
                 setReplyingMessage(null);
                 scrollToBottom(true);
+                setTimeout(() => {
+                  syncLatestMessages();
+                }, 1200);
+              }}
+              onEditLastMessage={() => {
+                const EDIT_WINDOW_MS = 15 * 60 * 1000;
+                const now = Date.now();
+                for (let i = messages.length - 1; i >= 0; i--) {
+                  const m = messages[i];
+                  if (!m.fromMe || m.isDeleted) continue;
+                  const mt = (m.mediaType || "").toLowerCase();
+                  if (["audio", "ptt", "image", "video", "document", "sticker", "vcard", "contactmessage", "locationmessage"].includes(mt)) {
+                    continue;
+                  }
+                  const trimmed = (m.body || "").trim();
+                  if (!trimmed || trimmed.startsWith("{")) continue;
+                  const age = now - new Date(m.createdAt).getTime();
+                  if (age <= EDIT_WINDOW_MS) {
+                    setEditingMessage(m);
+                  }
+                  break;
+                }
               }}
             />
           )}

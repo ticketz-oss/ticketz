@@ -24,6 +24,7 @@ export const ChatPeekModal: React.FC<ChatPeekModalProps> = ({
   const { queues } = useTickets();
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const [forbidden, setForbidden] = useState(false);
   const [zoomedPic, setZoomedPic] = useState<string | null>(null);
   const [imgError, setImgError] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -38,6 +39,7 @@ export const ChatPeekModal: React.FC<ChatPeekModalProps> = ({
   }, [ticket?.id]);
 
   useEffect(() => {
+    setForbidden(false);
     if (!ticket?.id) {
       setMessages([]);
       return;
@@ -54,12 +56,18 @@ export const ChatPeekModal: React.FC<ChatPeekModalProps> = ({
       })
       .then(({ data }) => {
         if (isMounted) {
+          setForbidden(false);
           const list = Array.isArray(data) ? data : data.messages || [];
           setMessages(list);
         }
       })
       .catch((err) => {
-        console.error("Error peeking ticket messages:", err);
+        if (isMounted && err?.response?.status === 403) {
+          setForbidden(true);
+          setMessages([]);
+        } else {
+          console.error("Error peeking ticket messages:", err);
+        }
       });
 
     // 2. Load complete contact history across all previous tickets without marking as read
@@ -183,6 +191,16 @@ export const ChatPeekModal: React.FC<ChatPeekModalProps> = ({
               <div className="flex flex-col items-center justify-center my-auto py-10 text-gray-400 gap-2">
                 <Loader2 size={24} className="animate-spin text-whatsapp-green" />
                 <span className="text-xs">Carregando histórico...</span>
+              </div>
+            ) : forbidden ? (
+              <div className="flex flex-col items-center justify-center my-auto py-10 px-6 text-center text-gray-500 dark:text-[#8696a0] gap-2">
+                <Eye size={26} className="text-amber-500/80" />
+                <p className="text-xs font-semibold text-gray-700 dark:text-[#e9edef]">
+                  Espiar atendimentos pendentes está desabilitado para operadores.
+                </p>
+                <p className="text-[11px]">
+                  Clique em &quot;Abrir&quot; para assumir este chamado e visualizar as mensagens.
+                </p>
               </div>
             ) : messages.length === 0 ? (
               <div className="flex flex-col items-center justify-center my-auto py-10 text-gray-400">

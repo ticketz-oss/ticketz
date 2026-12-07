@@ -15,7 +15,10 @@ export const safeSettingsKeys = {
   groupsTab: "disabled",
   CheckMsgIsGroup: "disabled",
   soundGroupNotifications: "disabled",
-  tagsMode: "ticket"
+  tagsMode: "ticket",
+  allowSilentlyClose: "enabled",
+  allowSpy: "disabled",
+  desktopActionIconZoom: 0.8
 };
 
 export const GetSettingService = async ({

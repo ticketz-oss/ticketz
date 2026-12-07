@@ -20,6 +20,7 @@ interface MessageData {
   ack?: number;
   queueId?: number;
   channel?: string;
+  createdAt?: Date;
 }
 interface Request {
   messageData: MessageData;

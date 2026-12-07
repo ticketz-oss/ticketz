@@ -88,6 +88,7 @@ api.interceptors.response.use(
         if (data?.token) {
           localStorage.setItem("token", JSON.stringify(data.token));
           originalRequest.headers.Authorization = `Bearer ${data.token}`;
+          window.dispatchEvent(new CustomEvent("chatv2:token-refreshed", { detail: data.token }));
           return api(originalRequest);
         }
       } catch (refreshErr) {
