@@ -1,6 +1,6 @@
 // Canonical single source of truth for App Version and Download URLs
-export const APP_VERSION = "2.7.0";
-export const APP_BUILD_NUMBER = 270;
+export const APP_VERSION = "2.8.0";
+export const APP_BUILD_NUMBER = 280;
 
 /**
  * The single canonical APK download URL used by all screens, modals, and landing pages.

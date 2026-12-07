@@ -1,14 +1,13 @@
 {
-  "version": "2.7.0",
-  "versionCode": 270,
+  "version": "2.8.0",
+  "versionCode": 280,
   "apkUrl": "https://chatv2.rpassistenciainfo.com.br/download",
-  "releaseDate": "14/11/2026",
+  "releaseDate": "07/12/2026",
   "mandatory": false,
   "notes": [
-    "Suporte completo a fotos e mídias de visualização única (Anti-ViewOnce)",
-    "Revisualização permanente no chat com badge 'Visualização única salva'",
-    "Envio de fotos e vídeos em visualização única com botão circular 1",
-    "Separação de conversas e histórico independente por conexão WhatsApp",
-    "Correção de status online, confirmação de leitura e novo motor OTA"
+    "Paridade completa com todos os menus do Ticketz clássico: Dashboard, Agendamentos, Tarefas, Informativos, Chat Interno, Campanhas, Mensagens/API, Central de Ajuda, Financeiro, Horário de Expediente e Perfil",
+    "Painéis completos SuperAdmin: Empresas, Planos, Gerenciador de Ajuda, Gateway Pix/Efí/Asaas, Traduções i18n e Docker/Logs",
+    "Atualização completa da base para Ticketz OSS v1.0.143 (Node 26, isolamento de sessões Baileys, allowSpy, allowSilentlyClose e reCAPTCHA)",
+    "Busca instantânea por prefixo em /respostas-rápidas, Pix e Localização nativos e melhorias visuais no chat"
   ]
 }
