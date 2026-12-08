@@ -17,6 +17,7 @@ import {
 import api from "../../services/api";
 import { useTickets } from "../../context/TicketsContext";
 import { useEscapeKey } from "../common/useEscapeKey";
+import { normalizeOutgoingPhoneInput } from "../../utils/phone";
 import type { Contact } from "../../types";
 
 export const ContactsModal: React.FC = () => {
@@ -105,7 +106,7 @@ export const ContactsModal: React.FC = () => {
       setFormError("Informe o nome.");
       return;
     }
-    const cleanNumber = number.replace(/\D/g, "");
+    const cleanNumber = normalizeOutgoingPhoneInput(number);
     if (cleanNumber.length < 10) {
       setFormError("Número inválido (mínimo 10 dígitos com DDD).");
       return;

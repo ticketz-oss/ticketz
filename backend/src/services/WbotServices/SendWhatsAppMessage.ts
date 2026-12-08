@@ -8,9 +8,9 @@ import Ticket from "../../models/Ticket";
 import formatBody from "../../helpers/Mustache";
 import { verifyMediaMessage, verifyMessage } from "./wbotMessageListener";
 import User from "../../models/User";
-import { getJidOf } from "./getJidOf";
 import Whatsapp from "../../models/Whatsapp";
 import { recordOutgoingGroupText } from "../OsPhotoImportService";
+import { sendWithLidFallback } from "./sendWithLidFallback";
 
 interface Request {
   body: string;
@@ -60,7 +60,6 @@ const SendWhatsAppMessage = async ({
 
   try {
     const user = userId && (await User.findByPk(userId));
-    const targetJid = getJidOf(ticket);
 
     // 1. Native Pix interactive message
     if (
@@ -148,19 +147,25 @@ const SendWhatsAppMessage = async ({
             }
           };
 
-          const fullMsg = generateWAMessageFromContent(
-            targetJid,
-            interactiveContent,
-            { userJid }
-          );
+          const { sentMessage: fullMsg, targetJid: resolvedPixJid } =
+            await sendWithLidFallback(ticket, wbot, async sendJid => {
+              const builtMsg = generateWAMessageFromContent(
+                sendJid,
+                interactiveContent,
+                { userJid }
+              );
 
-          await wbot.relayMessage(targetJid, fullMsg.message, {
-            messageId: fullMsg.key.id
-          });
+              await wbot.relayMessage(sendJid, builtMsg.message, {
+                messageId: builtMsg.key.id
+              });
 
-          fullMsg.key.remoteJid = targetJid;
-          fullMsg.key.fromMe = true;
-          fullMsg.status = 2;
+              builtMsg.key.remoteJid = sendJid;
+              builtMsg.key.fromMe = true;
+              builtMsg.status = 2;
+              return builtMsg;
+            });
+
+          void resolvedPixJid;
           wbot.cacheMessage(fullMsg);
           await verifyMessage(fullMsg, ticket, ticket.contact);
           return fullMsg;
@@ -176,10 +181,15 @@ const SendWhatsAppMessage = async ({
           const fallbackText = `*Chave Pix:* ${pix.key}\n*Titular:* ${
             pix.merchant_name || "RP Assistência Especializada em Informática"
           }\n*Tipo:* ${pix.key_type || "CNPJ"}`;
-          const sentMessage = await wbot.sendMessage(
-            targetJid,
-            { text: fallbackText },
-            { ...options }
+          const { sentMessage } = await sendWithLidFallback(
+            ticket,
+            wbot,
+            sendJid =>
+              wbot.sendMessage(
+                sendJid,
+                { text: fallbackText },
+                { ...options }
+              )
           );
           wbot.cacheMessage(sentMessage);
           await verifyMessage(sentMessage, ticket, ticket.contact);
@@ -200,20 +210,29 @@ const SendWhatsAppMessage = async ({
         const parsed = JSON.parse(body);
         const loc = parsed.location || parsed.localizacao;
         if (loc && (loc.degreesLatitude || loc.latitude)) {
-          const sentMessage = await wbot.sendMessage(
-            targetJid,
-            {
-              location: {
-                degreesLatitude: Number(loc.degreesLatitude || loc.latitude),
-                degreesLongitude: Number(loc.degreesLongitude || loc.longitude),
-                name:
-                  loc.name || "RP Assistência Especializada em Informática",
-                address:
-                  loc.address ||
-                  "R. Iguatemi, 281 - Conj. Hab. Parigot de Souza, Campo Mourão - PR, 87310-646, Brasil"
-              }
-            },
-            { ...options }
+          const { sentMessage } = await sendWithLidFallback(
+            ticket,
+            wbot,
+            sendJid =>
+              wbot.sendMessage(
+                sendJid,
+                {
+                  location: {
+                    degreesLatitude: Number(
+                      loc.degreesLatitude || loc.latitude
+                    ),
+                    degreesLongitude: Number(
+                      loc.degreesLongitude || loc.longitude
+                    ),
+                    name:
+                      loc.name || "RP Assistência Especializada em Informática",
+                    address:
+                      loc.address ||
+                      "R. Iguatemi, 281 - Conj. Hab. Parigot de Souza, Campo Mourão - PR, 87310-646, Brasil"
+                  }
+                },
+                { ...options }
+              )
           );
 
           wbot.cacheMessage(sentMessage);
@@ -226,20 +245,23 @@ const SendWhatsAppMessage = async ({
     }
 
     const formattedBody = formatBody(body, ticket, user);
-    const sentMessage = await wbot.sendMessage(
-      targetJid,
-      {
-        text: formattedBody
-      },
-      {
-        ...options
-      }
-    );
+    const { sentMessage, targetJid: sentTargetJid } =
+      await sendWithLidFallback(ticket, wbot, sendJid =>
+        wbot.sendMessage(
+          sendJid,
+          {
+            text: formattedBody
+          },
+          {
+            ...options
+          }
+        )
+      );
 
     wbot.cacheMessage(sentMessage);
     recordOutgoingGroupText(
       ticket.whatsappId,
-      targetJid,
+      sentTargetJid,
       formattedBody,
       sentMessage?.key?.id
     );

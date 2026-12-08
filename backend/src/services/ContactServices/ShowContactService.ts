@@ -10,6 +10,7 @@ const ShowContactService = async (
     include: [
       "tags",
       "extraInfo",
+      "whatsappLidMap",
       {
         model: Company,
         as: "company",

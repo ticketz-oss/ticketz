@@ -32,7 +32,7 @@ const ShowTicketService = async (
           "disableBot",
           "language"
         ],
-        include: ["tags", "extraInfo"]
+        include: ["tags", "extraInfo", "whatsappLidMap"]
       },
       {
         model: User,

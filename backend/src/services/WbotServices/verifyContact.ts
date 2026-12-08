@@ -1,7 +1,10 @@
 import { Mutex } from "async-mutex";
 import { Op } from "sequelize";
 import { Session } from "../../libs/wbot";
-import normalizePhone from "../../helpers/NormalizePhone";
+import normalizePhone, {
+  getPhoneLookupCandidates,
+  isBrazilianLocalNumber
+} from "../../helpers/NormalizePhone";
 import Contact from "../../models/Contact";
 import CreateOrUpdateContactService, {
   updateContact
@@ -101,16 +104,70 @@ const getContactsByNumbers = async (
   });
 };
 
-async function getLid(msgContact: IMe, wbot: Session): Promise<string> {
-  const lid: string =
+interface OnWhatsAppInfo {
+  lid: string | null;
+  jid: string | null;
+}
+
+async function getOnWhatsAppInfo(
+  msgContact: IMe,
+  wbot: Session
+): Promise<OnWhatsAppInfo> {
+  const existingLid =
     msgContact.lid || (msgContact.id.includes("@lid") ? msgContact.id : null);
 
-  if (lid) {
-    return lid;
+  if (existingLid) {
+    return { lid: existingLid, jid: msgContact.jid || null };
   }
 
-  const [ow] = await wbot.onWhatsApp(msgContact.id);
-  return (ow?.lid as string) || null;
+  if (!wbot) {
+    return { lid: null, jid: null };
+  }
+
+  const rawIdNumber = msgContact.id.split("@")[0];
+  const candidates =
+    msgContact.id.endsWith("@s.whatsapp.net") &&
+    isBrazilianLocalNumber(rawIdNumber)
+      ? getPhoneLookupCandidates(rawIdNumber).map(
+          candidate => `${normalizePhone(candidate).wphone}@s.whatsapp.net`
+        )
+      : [msgContact.id];
+
+  const uniqueJids = [...new Set(candidates)];
+  let fallbackMatch: { lid?: unknown; jid?: string; exists?: unknown } | null =
+    null;
+
+  for (let index = 0; index < uniqueJids.length; index += 1) {
+    const results = await wbot.onWhatsApp(uniqueJids[index]);
+    const match = results?.[0];
+    if (match?.exists) {
+      return {
+        lid: (match.lid as string) || null,
+        jid: match.jid || null
+      };
+    }
+    if (!fallbackMatch && match) {
+      fallbackMatch = match;
+    }
+  }
+
+  return {
+    lid: (fallbackMatch?.lid as string) || null,
+    jid: null
+  };
+}
+
+async function getLid(
+  msgContact: IMe,
+  wbot: Session,
+  preResolved?: OnWhatsAppInfo
+): Promise<string> {
+  if (preResolved?.lid) {
+    return preResolved.lid;
+  }
+
+  const info = await getOnWhatsAppInfo(msgContact, wbot);
+  return info.lid;
 }
 
 export async function verifyContact(
@@ -118,12 +175,36 @@ export async function verifyContact(
   wbot: Session,
   companyId: number
 ): Promise<Contact> {
+  const isInitialLid = !msgContact.jid && msgContact.id.includes("@lid");
+  const isGroup = msgContact.id.includes("@g.us");
+  const initialRawNumber =
+    (msgContact.jid && msgContact.jid?.split("@")[0]) ||
+    (isInitialLid ? msgContact.id : msgContact.id.split("@")[0]);
+
+  let preResolved: OnWhatsAppInfo | undefined;
+  let effectiveId = msgContact.id;
+  if (
+    !isInitialLid &&
+    !isGroup &&
+    wbot &&
+    isBrazilianLocalNumber(initialRawNumber)
+  ) {
+    try {
+      preResolved = await getOnWhatsAppInfo(msgContact, wbot);
+      if (preResolved.jid?.endsWith("@s.whatsapp.net")) {
+        effectiveId = preResolved.jid;
+      }
+    } catch {
+      preResolved = undefined;
+    }
+  }
+
   let profilePicUrl: string | undefined;
   let profileHiresPictureUrl: string | undefined;
 
   try {
     profilePicUrl =
-      (wbot && (await GetProfilePicUrl(msgContact.id, "preview", wbot))) ||
+      (wbot && (await GetProfilePicUrl(effectiveId, "preview", wbot))) ||
       undefined;
   } catch {
     profilePicUrl = undefined;
@@ -131,22 +212,25 @@ export async function verifyContact(
 
   try {
     profileHiresPictureUrl =
-      (wbot && (await GetProfilePicUrl(msgContact.id, "image", wbot))) ||
+      (wbot && (await GetProfilePicUrl(effectiveId, "image", wbot))) ||
       undefined;
   } catch {
     profileHiresPictureUrl = undefined;
   }
 
   const jidNumber = msgContact.jid && msgContact.jid?.split("@")[0];
-  const isLid = !jidNumber && msgContact.id.includes("@lid");
-  const isGroup = msgContact.id.includes("@g.us");
+  const isLid = !jidNumber && effectiveId.includes("@lid");
 
-  const rawNumber =
-    jidNumber || (isLid ? msgContact.id : msgContact.id.split("@")[0]);
+  const canonicalRaw =
+    jidNumber || (isLid ? effectiveId : effectiveId.split("@")[0]);
+  const rawNumber = canonicalRaw;
   const normalizedPhone = !isLid && !isGroup ? normalizePhone(rawNumber) : null;
   const number = normalizedPhone?.phone || rawNumber;
   const phoneCandidates = normalizedPhone
-    ? getPhoneCandidates(rawNumber)
+    ? getUniqueNumbers([
+        initialRawNumber,
+        ...getPhoneCandidates(rawNumber)
+      ])
     : [number];
 
   const contactData = {
@@ -218,7 +302,7 @@ export async function verifyContact(
         });
       }
     } else if (wbot && foundContact) {
-      const lid = await getLid(msgContact, wbot);
+      const lid = await getLid(msgContact, wbot, preResolved);
       const lidCandidates = lid
         ? getUniqueNumbers([
             lid,
@@ -241,19 +325,24 @@ export async function verifyContact(
             ]
           })
         : [];
+      const mergeCandidates = [
+        foundContact,
+        ...lidContacts,
+        ...mappedContacts.map(lidMap => lidMap.contact)
+      ];
+      const preferredMerged =
+        mergeCandidates.find(
+          candidate => candidate && !isBrazilianLocalNumber(candidate.number)
+        ) || foundContact;
       const mergedContact = await mergeContacts(
-        [
-          foundContact,
-          ...lidContacts,
-          ...mappedContacts.map(lidMap => lidMap.contact)
-        ],
+        mergeCandidates,
         companyId,
-        foundContact
+        preferredMerged
       );
       let currentContact = mergedContact || foundContact;
       let currentLidMap = currentContact.whatsappLidMap;
 
-      if (currentLidMap && lid !== currentLidMap.lid) {
+      if (currentLidMap && lid && lid !== currentLidMap.lid) {
         await WhatsappLidMap.destroy({
           where: { id: currentLidMap.id }
         });
@@ -275,7 +364,7 @@ export async function verifyContact(
         profileHiresPictureUrl: contactData.profileHiresPictureUrl
       });
     } else {
-      const lid = wbot && (await getLid(msgContact, wbot));
+      const lid = wbot && (await getLid(msgContact, wbot, preResolved));
 
       if (lid) {
         const lidCandidates = getUniqueNumbers([
@@ -286,13 +375,31 @@ export async function verifyContact(
           companyId,
           lidCandidates
         );
-        const preferredLidContact = getPreferredContact(lidContacts, [
-          contactData.number,
-          rawNumber,
-          ...lidCandidates
-        ]);
+        const mappedContacts = await WhatsappLidMap.findAll({
+          where: {
+            companyId,
+            lid
+          },
+          include: [
+            {
+              model: Contact,
+              as: "contact",
+              include: contactIncludes
+            }
+          ]
+        });
+        const allLidContacts = [
+          ...lidContacts,
+          ...mappedContacts.map(lidMap => lidMap.contact)
+        ];
+        const preferredLidContact =
+          getPreferredContact(allLidContacts, [
+            contactData.number,
+            rawNumber,
+            ...lidCandidates
+          ]) || null;
         const lidContact = await mergeContacts(
-          lidContacts,
+          allLidContacts,
           companyId,
           preferredLidContact
         );

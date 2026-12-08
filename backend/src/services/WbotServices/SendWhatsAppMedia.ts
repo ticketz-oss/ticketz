@@ -18,6 +18,7 @@ import { verifyMediaMessage, verifyMessage } from "./wbotMessageListener";
 import CheckSettings from "../../helpers/CheckSettings";
 import saveMediaToFile from "../../helpers/saveMediaFile";
 import { getJidOf } from "./getJidOf";
+import { sendWithLidFallback } from "./sendWithLidFallback";
 import { logger } from "../../utils/logger";
 import { URLCharEncoder } from "../../helpers/URLCharEncoder";
 import {
@@ -192,7 +193,9 @@ export const sendWhatsappFile = async (
   try {
     const wbot = await GetTicketWbot(ticket);
 
-    const sentMessage = await wbot.sendMessage(getJidOf(ticket), options);
+    const { sentMessage } = await sendWithLidFallback(ticket, wbot, sendJid =>
+      wbot.sendMessage(sendJid, options)
+    );
 
     await verifyMediaMessage(sentMessage, ticket, ticket.contact, {
       mediaInfo,
@@ -213,7 +216,9 @@ export const SendWhatsAppMessage = async (
   try {
     const wbot = await GetTicketWbot(ticket);
 
-    const sentMessage = await wbot.sendMessage(getJidOf(ticket), options);
+    const { sentMessage } = await sendWithLidFallback(ticket, wbot, sendJid =>
+      wbot.sendMessage(sendJid, options)
+    );
 
     wbot.cacheMessage(sentMessage);
 

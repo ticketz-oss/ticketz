@@ -10,6 +10,7 @@ import {
   getUserAllowedWhatsappIds,
   syncPrivacySettingsFromBackend,
 } from "../services/privacyService";
+import { isSamePhoneNumber, normalizeOutgoingPhoneInput } from "../utils/phone";
 
 export type TabType = "open" | "pending" | "closed" | "groups";
 
@@ -370,6 +371,11 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       setTickets(list);
+      setSelectedTicket((prev) => {
+        if (!prev) return prev;
+        const fresh = list.find((t) => t.id === prev.id);
+        return fresh ? { ...prev, ...fresh, contact: fresh.contact || prev.contact } : prev;
+      });
 
       setTabCounts((prev) => ({
         ...prev,
@@ -413,6 +419,25 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // Fetch counts and initial ticket list
         await fetchTabCounts();
         await fetchTickets();
+
+        const cachedSelected = selectedTicketRef.current;
+        if (cachedSelected?.id) {
+          api
+            .get<Ticket>(`/tickets/${cachedSelected.id}`)
+            .then(({ data }) => {
+              if (!mounted || !data?.id) return;
+              setSelectedTicket((prev) =>
+                prev && prev.id === data.id
+                  ? { ...prev, ...data, contact: data.contact || prev.contact }
+                  : prev
+              );
+            })
+            .catch((tErr) => {
+              if (tErr?.response?.status === 404) {
+                setSelectedTicket(null);
+              }
+            });
+        }
       } catch (err) {
         console.error("Error in initial load:", err);
       }
@@ -644,6 +669,19 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return prev;
         });
 
+        setSelectedTicket((prev) => {
+          if (prev && prev.id === data.ticket.id) {
+            return {
+              ...prev,
+              ...data.ticket,
+              contact: data.ticket.contact || prev.contact,
+              lastMessage: data.message?.body || prev.lastMessage,
+              updatedAt: data.message?.createdAt || prev.updatedAt,
+            };
+          }
+          return prev;
+        });
+
         fetchTabCounts();
       }
     };
@@ -722,9 +760,48 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     };
 
+    const onContactUpdate = (data: { action: string; contact?: Contact; contactId?: number }) => {
+      if (data.action === "update" && data.contact) {
+        const updatedContact = data.contact;
+        setTickets((prev) =>
+          prev.map((t) =>
+            t.contactId === updatedContact.id
+              ? { ...t, contact: { ...t.contact, ...updatedContact } }
+              : t
+          )
+        );
+        setSelectedTicket((prev) =>
+          prev && prev.contactId === updatedContact.id
+            ? { ...prev, contact: { ...prev.contact, ...updatedContact } }
+            : prev
+        );
+      }
+
+      if (data.action === "delete" && data.contactId) {
+        const deletedId = Number(data.contactId);
+        const currentSelected = selectedTicketRef.current;
+        if (currentSelected?.contactId === deletedId && currentSelected.id) {
+          api
+            .get<Ticket>(`/tickets/${currentSelected.id}`)
+            .then(({ data: fresh }) => {
+              if (fresh?.id) {
+                setSelectedTicket((prev) =>
+                  prev && prev.id === fresh.id
+                    ? { ...prev, ...fresh, contact: fresh.contact || prev.contact }
+                    : prev
+                );
+              }
+            })
+            .catch(() => {});
+        }
+        fetchTickets();
+      }
+    };
+
     socket.on(`company-${companyId}-ticket`, onTicketUpdate);
     socket.on(`company-${companyId}-appMessage`, onAppMessage);
     socket.on(`company-${companyId}-presence`, onPresenceUpdate);
+    socket.on(`company-${companyId}-contact`, onContactUpdate);
 
     let hasConnectedOnce = socket.connected;
     let lastHiddenAt = 0;
@@ -767,6 +844,7 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       socket.off(`company-${companyId}-ticket`, onTicketUpdate);
       socket.off(`company-${companyId}-appMessage`, onAppMessage);
       socket.off(`company-${companyId}-presence`, onPresenceUpdate);
+      socket.off(`company-${companyId}-contact`, onContactUpdate);
     };
   }, [isAuth, fetchTabCounts, fetchTickets]);
 
@@ -967,33 +1045,6 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const normalizeBrazilianPhone = (phone?: string): string => {
-    if (!phone) return "";
-    let d = phone.replace(/\D/g, "");
-    if (d.startsWith("55") && d.length >= 12) {
-      d = d.slice(2);
-    }
-    if (d.length === 11 && d[2] === "9") {
-      d = d.slice(0, 2) + d.slice(3);
-    }
-    return d;
-  };
-
-  const isSamePhoneNumber = (num1?: string, num2?: string) => {
-    if (!num1 || !num2) return false;
-    const d1 = num1.replace(/\D/g, "");
-    const d2 = num2.replace(/\D/g, "");
-    if (!d1 || !d2) return false;
-    if (d1 === d2) return true;
-    const norm1 = normalizeBrazilianPhone(d1);
-    const norm2 = normalizeBrazilianPhone(d2);
-    if (norm1 && norm2 && norm1 === norm2) return true;
-    if (d1.length >= 8 && d2.length >= 8 && d1.slice(-8) === d2.slice(-8)) {
-      return true;
-    }
-    return false;
-  };
-
   const activateTicketView = (targetTicket: Ticket) => {
     setTab(targetTicket.status === "pending" ? "pending" : "open");
     setSelectedTicket(targetTicket);
@@ -1017,7 +1068,8 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     queueId?: number;
     whatsappId?: number;
   }) => {
-    const cleanDigits = (contactInfo.number || "").replace(/\D/g, "");
+    const rawNumber = contactInfo.number || "";
+    const cleanDigits = normalizeOutgoingPhoneInput(rawNumber);
     let contactId = contactInfo.id;
     const qIds = getQueueIds();
 
@@ -1028,10 +1080,15 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const { data: contact } = await api.post<Contact>("/contacts/findOrInsert", {
             name: contactInfo.name || cleanDigits,
             number: cleanDigits,
+            whatsappId: contactInfo.whatsappId || selectedWhatsappId || undefined,
           });
           contactId = contact.id;
-        } catch (cErr) {
+        } catch (cErr: any) {
           console.warn("Could not findOrInsert contact:", cErr);
+          const status = cErr?.response?.status;
+          if (status === 400 || status === 404) {
+            throw cErr;
+          }
         }
       }
 
@@ -1148,6 +1205,10 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return ticket;
     } catch (err: any) {
       console.error("Error opening or creating ticket:", err);
+      const errCode = err?.response?.data?.message || err?.response?.data?.error;
+      if (errCode === "ERR_CHECK_NUMBER" || errCode === "ERR_WAPP_INVALID_CONTACT") {
+        throw err;
+      }
       if (err.response?.data?.ticket) {
         const existingTicket = err.response.data.ticket;
         activateTicketView(existingTicket);

@@ -3,6 +3,10 @@ import { X, Search, Phone, User, Layers, Smartphone, Loader2, ArrowRight } from 
 import api from "../../services/api";
 import { useTickets } from "../../context/TicketsContext";
 import { useEscapeKey } from "../common/useEscapeKey";
+import {
+  isBrazilianLocalPhoneInput,
+  normalizeOutgoingPhoneInput,
+} from "../../utils/phone";
 import type { Contact, Ticket } from "../../types";
 
 export const NewTicketModal: React.FC = () => {
@@ -134,7 +138,14 @@ export const NewTicketModal: React.FC = () => {
         const { data } = await api.get<any>("/contacts", {
           params: { searchParam: cleanDigits.length >= 4 ? cleanDigits : cleanQuery },
         });
-        const list = data.contacts || data || [];
+        let list = data.contacts || data || [];
+        if (list.length === 0 && cleanDigits.length >= 9) {
+          const suffix = cleanDigits.slice(-8);
+          const { data: fallbackData } = await api.get<any>("/contacts", {
+            params: { searchParam: suffix },
+          });
+          list = fallbackData.contacts || fallbackData || [];
+        }
         setContacts(list.slice(0, 8));
       } catch (err) {
         console.error("Error searching contacts:", err);
@@ -162,15 +173,16 @@ export const NewTicketModal: React.FC = () => {
       contactId = selectedContact.id;
     } else {
       name = manualName.trim();
-      number = manualNumber.replace(/\D/g, "");
+      const rawDigits = manualNumber.replace(/\D/g, "");
       if (!name) {
         setErrorMsg("Por favor, informe o nome do contato.");
         return;
       }
-      if (number.length < 10) {
+      if (rawDigits.length < 10) {
         setErrorMsg("Informe um número de WhatsApp válido com DDD (mínimo 10 dígitos).");
         return;
       }
+      number = normalizeOutgoingPhoneInput(manualNumber);
     }
 
     setSubmitting(true);
@@ -187,7 +199,12 @@ export const NewTicketModal: React.FC = () => {
         setErrorMsg("Não foi possível iniciar o atendimento. Verifique os dados.");
       }
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || "Erro ao criar atendimento.");
+      const errCode = err?.response?.data?.message || err?.response?.data?.error;
+      if (errCode === "ERR_CHECK_NUMBER" || errCode === "ERR_WAPP_INVALID_CONTACT") {
+        setErrorMsg("Número não encontrado no WhatsApp. Confira o DDD e o número informado.");
+      } else {
+        setErrorMsg(errCode || "Erro ao criar atendimento.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -380,12 +397,17 @@ export const NewTicketModal: React.FC = () => {
                   <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type="text"
-                    placeholder="Ex: 5511999998888 ou (11) 99999-8888"
+                    placeholder="Ex: 5544999998888, (44) 99999-8888 ou +1..."
                     value={manualNumber}
                     onChange={(e) => setManualNumber(e.target.value)}
                     className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-whatsapp-dark-panel rounded-lg text-xs border border-whatsapp-light-border dark:border-whatsapp-dark-border focus:outline-hidden focus:border-whatsapp-green text-whatsapp-light-text dark:text-whatsapp-dark-text"
                   />
                 </div>
+                {isBrazilianLocalPhoneInput(manualNumber) && (
+                  <p className="text-[11px] text-whatsapp-green font-medium">
+                    DDI +55 será adicionado automaticamente: {normalizeOutgoingPhoneInput(manualNumber)}
+                  </p>
+                )}
               </div>
             </div>
           )}

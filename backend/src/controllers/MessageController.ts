@@ -29,6 +29,7 @@ import { verifyMessage } from "../services/WbotServices/wbotMessageListener";
 import { getJidOf } from "../services/WbotServices/getJidOf";
 import ShowContactService from "../services/ContactServices/ShowContactService";
 import { verifyContact } from "../services/WbotServices/verifyContact";
+import { isBrazilianLocalNumber } from "../helpers/NormalizePhone";
 
 type IndexQuery = {
   nextId?: string;
@@ -140,19 +141,22 @@ export const store = async (req: Request, res: Response): Promise<Response> => {
   const { companyId } = req.user;
   const userId = Number(req.user.id) || null;
 
-  const ticket = await ShowTicketService(ticketId, companyId);
+  let ticket = await ShowTicketService(ticketId, companyId);
   const { channel } = ticket;
   if (channel === "whatsapp") {
     await SetTicketMessagesAsRead(ticket);
     if (!ticket.isGroup) {
       const contact = await ShowContactService(ticket.contactId, companyId);
-      if (!contact.number.includes("@") && !contact.whatsappLidMap) {
+      if (
+        !contact.number.includes("@") &&
+        (!contact.whatsappLidMap || isBrazilianLocalNumber(contact.number))
+      ) {
         await verifyContact(
           { id: `${contact.number}@s.whatsapp.net`, name: contact.name },
           getWbot(ticket.whatsappId),
           companyId
         );
-        await ticket.reload();
+        ticket = await ShowTicketService(ticketId, companyId);
       }
     }
   }

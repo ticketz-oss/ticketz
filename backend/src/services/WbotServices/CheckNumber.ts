@@ -1,5 +1,6 @@
 import AppError from "../../errors/AppError";
 import GetDefaultWhatsApp from "../../helpers/GetDefaultWhatsApp";
+import { getPhoneLookupCandidates } from "../../helpers/NormalizePhone";
 import { getWbot, Session } from "../../libs/wbot";
 import Contact from "../../models/Contact";
 import Whatsapp from "../../models/Whatsapp";
@@ -14,9 +15,26 @@ export interface IOnWhatsapp {
 }
 
 const checker = async (number: string, wbot: Session) => {
-  const address = number.includes("@") ? number : number.replace(/\D/g, "");
-  const jid = getJidOf(address);
-  const [validNumber] = await wbot.onWhatsApp(jid);
+  const candidates = number.includes("@")
+    ? [number]
+    : getPhoneLookupCandidates(number);
+
+  let validNumber:
+    | { jid: string; exists: unknown; lid?: unknown }
+    | undefined;
+
+  for (let index = 0; index < candidates.length; index += 1) {
+    const jid = getJidOf(candidates[index]);
+    const results = await wbot.onWhatsApp(jid);
+    const match = results?.[0];
+    if (match?.exists) {
+      validNumber = match;
+      break;
+    }
+    if (!validNumber && match) {
+      validNumber = match;
+    }
+  }
 
   if (!validNumber) {
     logger.error({ number }, "Failed to check number on whatsapp");

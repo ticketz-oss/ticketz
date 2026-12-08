@@ -35,6 +35,7 @@ type IndexQuery = {
 type IndexGetContactQuery = {
   name: string;
   number: string;
+  whatsappId?: number;
 };
 
 interface ExtraInfo extends ContactCustomField {
@@ -66,13 +67,14 @@ export const findOrInsertContact = async (
   req: Request,
   res: Response
 ): Promise<Response> => {
-  const { name, number } = req.body as IndexGetContactQuery;
+  const { name, number, whatsappId } = req.body as IndexGetContactQuery;
   const { companyId } = req.user;
 
   const contact = await FindOrCreateContactService({
     name,
     number,
-    companyId
+    companyId,
+    whatsappId: whatsappId ? Number(whatsappId) : undefined
   });
 
   return res.status(200).json(contact);

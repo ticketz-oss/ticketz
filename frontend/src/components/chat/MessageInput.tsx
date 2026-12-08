@@ -50,6 +50,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const { user } = useAuth();
   const { setSearchQuery, setActiveModal } = useTickets();
   const [text, setText] = useState("");
+  const [sendError, setSendError] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [dropModalFiles, setDropModalFiles] = useState<File[]>([]);
@@ -225,8 +226,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     [ticketId]
   );
 
-  // Clear typing presence and recording timer on unmount or ticket change
+  // Clear typing presence, error state, and recording timer on unmount or ticket change
   useEffect(() => {
+    setSendError("");
     return () => {
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       if (recordTimerRef.current) {
@@ -468,6 +470,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
 
     try {
+      setSendError("");
       setText("");
       setShowEmojiPicker(false);
       if (textareaRef.current) {
@@ -494,8 +497,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       setSearchQuery("");
       onCancelReply?.();
       onMessageSent();
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error sending message:", err);
+      setText(trimmed);
+      const errCode = err?.response?.data?.message || err?.response?.data?.error;
+      if (errCode === "ERR_SENDING_WAPP_MSG") {
+        setSendError("Falha ao enviar pelo WhatsApp. Confira o número (+55 + DDD) ou a conexão.");
+      } else if (errCode === "ERR_WAPP_NOT_INITIALIZED" || errCode === "ERR_WAPP_NOT_FOUND") {
+        setSendError("A conexão WhatsApp selecionada está desconectada.");
+      } else {
+        setSendError(errCode || "Não foi possível enviar a mensagem. Tente novamente.");
+      }
     }
   };
 
@@ -1177,6 +1189,21 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Send error notification banner */}
+      {sendError && (
+        <div className="flex items-center justify-between px-4 py-2 bg-red-500/10 border-t border-red-500/20 text-red-600 dark:text-red-400 text-xs select-none animate-fadeIn">
+          <span className="truncate pr-2">{sendError}</span>
+          <button
+            type="button"
+            onClick={() => setSendError("")}
+            className="p-1 rounded-full hover:bg-red-500/10 transition shrink-0"
+            title="Fechar aviso"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 
