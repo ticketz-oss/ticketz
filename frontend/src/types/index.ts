@@ -4,6 +4,7 @@ export interface Contact {
   number: string;
   email?: string;
   profilePicUrl?: string;
+  profileHiresPictureUrl?: string;
   presence?: string;
   language?: string;
   disableBot?: boolean;

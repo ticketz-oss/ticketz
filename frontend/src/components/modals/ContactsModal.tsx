@@ -26,9 +26,11 @@ export const ContactsModal: React.FC = () => {
     setActiveModal,
     startNewTicketWithContact,
     startScheduleWithContact,
+    openProfilePhoto,
+    profilePhotoModal,
   } = useTickets();
 
-  useEscapeKey(() => setActiveModal(null), activeModal === "contacts");
+  useEscapeKey(() => setActiveModal(null), activeModal === "contacts" && !profilePhotoModal);
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(false);
@@ -393,15 +395,24 @@ export const ContactsModal: React.FC = () => {
                 className="px-4 py-3 flex items-center justify-between gap-2 hover:bg-whatsapp-light-hover dark:hover:bg-whatsapp-dark-hover transition"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-whatsapp-green/20 text-whatsapp-green font-bold text-xs flex items-center justify-center shrink-0">
-                    {c.profilePicUrl ? (
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openProfilePhoto(c);
+                    }}
+                    title="Visualizar foto de perfil"
+                    className="relative w-10 h-10 rounded-full bg-whatsapp-green/20 text-whatsapp-green font-bold text-xs flex items-center justify-center shrink-0 cursor-pointer hover:ring-2 hover:ring-whatsapp-green transition overflow-hidden"
+                  >
+                    <span>{(c.name || "?").slice(0, 2).toUpperCase()}</span>
+                    {(c.profilePicUrl || c.profileHiresPictureUrl) && (
                       <img
-                        src={c.profilePicUrl}
+                        src={c.profilePicUrl || c.profileHiresPictureUrl}
                         alt=""
-                        className="w-full h-full object-cover rounded-full"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                        }}
+                        className="absolute inset-0 w-full h-full object-cover rounded-full"
                       />
-                    ) : (
-                      (c.name || "?").slice(0, 2).toUpperCase()
                     )}
                   </div>
                   <div className="flex flex-col min-w-0 select-text">

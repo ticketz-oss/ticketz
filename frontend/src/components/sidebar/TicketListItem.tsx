@@ -20,8 +20,10 @@ export const TicketListItem: React.FC<TicketListItemProps> = ({
   onPeek,
   onResolve,
 }) => {
-  const { presences } = useTickets();
-  const [imgError, setImgError] = React.useState(false);
+  const { presences, openProfilePhoto } = useTickets();
+  const [erroredUrl, setErroredUrl] = React.useState<string | null>(null);
+  const avatarSrc = ticket.contact?.profilePicUrl || ticket.contact?.profileHiresPictureUrl;
+  const imgError = Boolean(avatarSrc && erroredUrl === avatarSrc);
   const contactName = ticket.contact?.name || ticket.contact?.number || "Sem Nome";
   const unread = ticket.unreadMessages || 0;
 
@@ -76,12 +78,22 @@ export const TicketListItem: React.FC<TicketListItemProps> = ({
       }`}
     >
       <div className="relative shrink-0">
-        <div className="w-11 h-11 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-600 dark:text-gray-300 overflow-hidden text-sm">
-          {ticket.contact?.profilePicUrl && !imgError ? (
+        <div
+          onClick={(e) => {
+            if (!ticket.contact) return;
+            e.stopPropagation();
+            openProfilePhoto(ticket.contact, ticket.whatsappId);
+          }}
+          title={ticket.contact ? "Visualizar foto de perfil" : undefined}
+          className={`w-11 h-11 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-600 dark:text-gray-300 overflow-hidden text-sm ${
+            ticket.contact ? "cursor-pointer hover:ring-2 hover:ring-whatsapp-green transition" : ""
+          }`}
+        >
+          {avatarSrc && !imgError ? (
             <img
-              src={ticket.contact.profilePicUrl}
+              src={avatarSrc}
               alt=""
-              onError={() => setImgError(true)}
+              onError={() => setErroredUrl(avatarSrc || null)}
               className="w-full h-full object-cover"
             />
           ) : (

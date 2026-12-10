@@ -74,6 +74,7 @@ export const Sidebar: React.FC = () => {
     tabCounts,
     unreadChatsCount,
     whatsapps,
+    openProfilePhoto,
   } = useTickets();
 
   const hasConnectionWarning = whatsapps.some(
@@ -128,17 +129,32 @@ export const Sidebar: React.FC = () => {
                 {searchResults.contacts.length === 0 ? (
                   <div className="px-3 py-2 text-xs text-gray-400">Nenhum contato encontrado.</div>
                 ) : (
-                  searchResults.contacts.map((contact) => (
+                  searchResults.contacts.map((contact) => {
+                    const avatarSrc = contact.profilePicUrl || contact.profileHiresPictureUrl;
+                    return (
                     <div
                       key={contact.id}
                       onClick={() => openOrCreateTicket(contact)}
                       className="flex items-center gap-2.5 p-2 rounded-lg hover:bg-whatsapp-light-hover dark:hover:bg-whatsapp-dark-hover cursor-pointer transition"
                     >
-                      <div className="w-9 h-9 rounded-full bg-whatsapp-green/20 text-whatsapp-green font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
-                        {contact.profilePicUrl ? (
-                          <img src={contact.profilePicUrl} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          (contact.name || contact.number || "?").slice(0, 2).toUpperCase()
+                      <div
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openProfilePhoto(contact);
+                        }}
+                        title="Visualizar foto de perfil"
+                        className="relative w-9 h-9 rounded-full bg-whatsapp-green/20 text-whatsapp-green font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden cursor-pointer hover:ring-2 hover:ring-whatsapp-green transition"
+                      >
+                        <span>{(contact.name || contact.number || "?").slice(0, 2).toUpperCase()}</span>
+                        {avatarSrc && (
+                          <img
+                            src={avatarSrc}
+                            alt=""
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none";
+                            }}
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
                         )}
                       </div>
                       <div className="flex flex-col min-w-0">
@@ -150,7 +166,8 @@ export const Sidebar: React.FC = () => {
                         </span>
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
 

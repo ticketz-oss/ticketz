@@ -39,10 +39,13 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
     contactDrawerOpen,
     setContactDrawerOpen,
     presences,
+    openProfilePhoto,
   } = useTickets();
 
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
-  const [imgError, setImgError] = useState(false);
+  const [erroredUrl, setErroredUrl] = useState<string | null>(null);
+  const avatarSrc = ticket.contact?.profilePicUrl || ticket.contact?.profileHiresPictureUrl;
+  const imgError = Boolean(avatarSrc && erroredUrl === avatarSrc);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const handleCopy = (e: React.MouseEvent, text?: string, field?: string) => {
@@ -124,21 +127,24 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 
         <div
           onClick={(e) => {
-            if (ticket.contact?.profilePicUrl && !imgError && onOpenImageModal) {
+            if (ticket.contact?.id) {
               e.stopPropagation();
-              onOpenImageModal(ticket.contact.profilePicUrl);
+              openProfilePhoto(ticket.contact, ticket.whatsappId);
+            } else if (avatarSrc && !imgError && onOpenImageModal) {
+              e.stopPropagation();
+              onOpenImageModal(avatarSrc);
             } else {
               setContactDrawerOpen(!contactDrawerOpen);
             }
           }}
           className="w-9 h-9 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-600 dark:text-gray-300 text-xs overflow-hidden shrink-0 cursor-pointer hover:ring-2 hover:ring-whatsapp-green transition"
-          title={ticket.contact?.profilePicUrl && !imgError ? "Ampliar foto de perfil" : "Ver dados do contato"}
+          title={ticket.contact ? "Ampliar foto de perfil" : "Ver dados do contato"}
         >
-          {ticket.contact?.profilePicUrl && !imgError ? (
+          {avatarSrc && !imgError ? (
             <img
-              src={ticket.contact.profilePicUrl}
+              src={avatarSrc}
               alt=""
-              onError={() => setImgError(true)}
+              onError={() => setErroredUrl(avatarSrc || null)}
               className="w-full h-full object-cover"
             />
           ) : (

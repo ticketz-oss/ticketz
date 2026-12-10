@@ -10,6 +10,7 @@ import ShowContactService from "../services/ContactServices/ShowContactService";
 import UpdateContactService from "../services/ContactServices/UpdateContactService";
 import DeleteContactService from "../services/ContactServices/DeleteContactService";
 import FindOrCreateContactService from "../services/ContactServices/FindOrCreateContactService";
+import FetchContactProfilePicService from "../services/ContactServices/FetchContactProfilePicService";
 
 import CheckContactNumber, {
   CheckNumberAndCreateContact,
@@ -131,6 +132,24 @@ export const show = async (req: Request, res: Response): Promise<Response> => {
   const contact = await ShowContactService(contactId, companyId);
 
   return res.status(200).json(contact);
+};
+
+export const profilePicture = async (
+  req: Request,
+  res: Response
+): Promise<Response> => {
+  const { contactId } = req.params;
+  const { whatsappId, refresh } = req.query;
+  const { companyId } = req.user;
+
+  const result = await FetchContactProfilePicService({
+    contactId,
+    companyId,
+    whatsappId: whatsappId ? Number(whatsappId) : undefined,
+    refresh: refresh === "true" || refresh === "1"
+  });
+
+  return res.status(200).json(result);
 };
 
 export const update = async (

@@ -21,22 +21,19 @@ export const ChatPeekModal: React.FC<ChatPeekModalProps> = ({
   onOpenFullChat,
   onResolveTicket,
 }) => {
-  const { queues } = useTickets();
+  const { queues, openProfilePhoto, profilePhotoModal } = useTickets();
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [zoomedPic, setZoomedPic] = useState<string | null>(null);
-  const [imgError, setImgError] = useState(false);
+  const [erroredUrl, setErroredUrl] = useState<string | null>(null);
+  const avatarSrc = ticket?.contact?.profilePicUrl || ticket?.contact?.profileHiresPictureUrl;
+  const imgError = Boolean(avatarSrc && erroredUrl === avatarSrc);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const backendUrl = getBackendUrl();
 
-  // Escape key priority: If zoomedPic is open, ImageLightboxModal's useEscapeKey captures it first.
-  // If zoomedPic is not open, this hook captures ESC, closes peek, and prevents App.tsx from closing the chat!
-  useEscapeKey(onClose, Boolean(ticket) && !zoomedPic);
-
-  useEffect(() => {
-    setImgError(false);
-  }, [ticket?.id]);
+  // Escape key priority: If global profilePhotoModal or local zoomedPic is open, that lightbox captures ESC first.
+  useEscapeKey(onClose, Boolean(ticket) && !zoomedPic && !profilePhotoModal);
 
   useEffect(() => {
     setForbidden(false);
@@ -121,18 +118,19 @@ export const ChatPeekModal: React.FC<ChatPeekModalProps> = ({
             <div className="flex items-center gap-2.5 min-w-0">
               <div
                 className="relative cursor-pointer group"
-                onClick={() => {
-                  if (ticket.contact?.profilePicUrl && !imgError) {
-                    setZoomedPic(ticket.contact.profilePicUrl);
+                onClick={(e) => {
+                  if (ticket.contact) {
+                    e.stopPropagation();
+                    openProfilePhoto(ticket.contact, ticket.whatsappId);
                   }
                 }}
-                title={ticket.contact?.profilePicUrl && !imgError ? "Clique para ampliar foto de perfil" : ""}
+                title={ticket.contact ? "Clique para ampliar foto de perfil" : ""}
               >
-                {ticket.contact?.profilePicUrl && !imgError ? (
+                {(ticket.contact?.profilePicUrl || ticket.contact?.profileHiresPictureUrl) && !imgError ? (
                   <img
-                    src={ticket.contact.profilePicUrl}
+                    src={avatarSrc}
                     alt={contactName}
-                    onError={() => setImgError(true)}
+                    onError={() => setErroredUrl(avatarSrc || null)}
                     className="w-10 h-10 rounded-full object-cover group-hover:ring-2 group-hover:ring-whatsapp-green transition"
                   />
                 ) : (

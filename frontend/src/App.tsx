@@ -36,6 +36,7 @@ import AnnouncementsModal from "./components/modals/AnnouncementsModal";
 import ProfileModal from "./components/modals/ProfileModal";
 import AppMenuDrawer from "./components/layout/AppMenuDrawer";
 import NotificationToastsContainer from "./components/common/NotificationToastsContainer";
+import { ImageLightboxModal } from "./components/common/ImageLightboxModal";
 
 const MainLayout: React.FC = () => {
   const { isAuth, loading } = useAuth();
@@ -52,6 +53,9 @@ const MainLayout: React.FC = () => {
     setSearchQuery,
     zoomedImage,
     setZoomedImage,
+    profilePhotoModal,
+    closeProfilePhoto,
+    retryProfilePhotoRefresh,
     pdfModalData,
     setPdfModalData,
     droppedFiles,
@@ -67,6 +71,7 @@ const MainLayout: React.FC = () => {
 
   // Stable state ref so back button handlers never suffer from stale closures
   const stateRef = useRef({
+    profilePhotoModal,
     zoomedImage,
     pdfModalData,
     droppedFiles,
@@ -79,6 +84,7 @@ const MainLayout: React.FC = () => {
 
   useEffect(() => {
     stateRef.current = {
+      profilePhotoModal,
       zoomedImage,
       pdfModalData,
       droppedFiles,
@@ -89,6 +95,7 @@ const MainLayout: React.FC = () => {
       searchQuery,
     };
   }, [
+    profilePhotoModal,
     zoomedImage,
     pdfModalData,
     droppedFiles,
@@ -104,7 +111,12 @@ const MainLayout: React.FC = () => {
   const handleBackCascade = useCallback((): boolean => {
     const s = stateRef.current;
 
-    // 1. Topmost media view: Image Lightbox
+    // 1. Topmost media views: Global Profile Lightbox & Chat Image Lightbox
+    if (s.profilePhotoModal) {
+      closeProfilePhoto();
+      return true;
+    }
+
     if (s.zoomedImage) {
       setZoomedImage(null);
       return true;
@@ -159,6 +171,7 @@ const MainLayout: React.FC = () => {
     // Nothing active: user is already at the root conversation list
     return false;
   }, [
+    closeProfilePhoto,
     setZoomedImage,
     setPdfModalData,
     setDroppedFiles,
@@ -171,6 +184,7 @@ const MainLayout: React.FC = () => {
 
   // Compute depth of active layers (0 = root screen)
   const activeDepth =
+    (profilePhotoModal ? 1 : 0) +
     (zoomedImage ? 1 : 0) +
     (pdfModalData ? 1 : 0) +
     (droppedFiles && droppedFiles.length > 0 ? 1 : 0) +
@@ -332,6 +346,21 @@ const MainLayout: React.FC = () => {
       <HelpsModal />
       <AnnouncementsModal />
       <ProfileModal />
+
+      {/* Global Profile Photo High-Res Lightbox (works without opening a conversation first) */}
+      <ImageLightboxModal
+        open={Boolean(profilePhotoModal)}
+        src={profilePhotoModal?.src || null}
+        title={profilePhotoModal?.title}
+        subtitle={profilePhotoModal?.subtitle}
+        loadingHighRes={Boolean(profilePhotoModal?.loadingHighRes)}
+        emptyMessage={
+          profilePhotoModal?.notFound ? "Este contato não possui foto de perfil pública." : undefined
+        }
+        zIndexClassName="z-[110]"
+        onImageError={retryProfilePhotoRefresh}
+        onClose={closeProfilePhoto}
+      />
 
       {/* Floating In-App Toast Popups */}
       <NotificationToastsContainer />

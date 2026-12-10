@@ -11,6 +11,18 @@ import {
   syncPrivacySettingsFromBackend,
 } from "../services/privacyService";
 import { isSamePhoneNumber, normalizeOutgoingPhoneInput } from "../utils/phone";
+import { isWhatsAppCdnUrlExpired, preloadImageUrl } from "../utils/profilePhoto";
+
+export interface ProfilePhotoModalState {
+  contactId?: number;
+  title: string;
+  subtitle?: string;
+  src: string | null;
+  previewSrc?: string | null;
+  loadingHighRes: boolean;
+  notFound?: boolean;
+  whatsappId?: number | null;
+}
 
 export type TabType = "open" | "pending" | "closed" | "groups";
 
@@ -78,6 +90,10 @@ interface TicketsContextType {
   setContactDrawerOpen: (open: boolean) => void;
   zoomedImage: string | null;
   setZoomedImage: (url: string | null) => void;
+  profilePhotoModal: ProfilePhotoModalState | null;
+  openProfilePhoto: (contact?: Partial<Contact> | null, whatsappId?: number | null) => void;
+  closeProfilePhoto: () => void;
+  retryProfilePhotoRefresh: (failedSrc: string) => void;
   pdfModalData: { url: string; filename: string } | null;
   setPdfModalData: (data: { url: string; filename: string } | null) => void;
   droppedFiles: File[];
@@ -223,8 +239,230 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [unreadChatsCount, setUnreadChatsCount] = useState(0);
   const [contactDrawerOpen, setContactDrawerOpen] = useState(false);
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
+  const [profilePhotoModal, setProfilePhotoModal] = useState<ProfilePhotoModalState | null>(null);
+  const profilePhotoModalRef = useRef<ProfilePhotoModalState | null>(null);
+  const profilePhotoReqSeqRef = useRef(0);
+  const profilePhotoRefreshedContactRef = useRef<number | null>(null);
+  useEffect(() => {
+    profilePhotoModalRef.current = profilePhotoModal;
+  }, [profilePhotoModal]);
   const [pdfModalData, setPdfModalData] = useState<{ url: string; filename: string } | null>(null);
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
+
+  const syncContactProfileUrls = useCallback(
+    (contactId: number, profilePicUrl?: string, profileHiresPictureUrl?: string) => {
+      const patchContact = (c: Contact): Contact => ({
+        ...c,
+        profilePicUrl: profilePicUrl !== undefined ? profilePicUrl : c.profilePicUrl,
+        profileHiresPictureUrl:
+          profileHiresPictureUrl !== undefined ? profileHiresPictureUrl : c.profileHiresPictureUrl,
+      });
+
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.contact && (t.contactId === contactId || t.contact.id === contactId)
+            ? { ...t, contact: patchContact(t.contact) }
+            : t
+        )
+      );
+
+      setSelectedTicket((prev) =>
+        prev?.contact && (prev.contactId === contactId || prev.contact.id === contactId)
+          ? { ...prev, contact: patchContact(prev.contact) }
+          : prev
+      );
+
+      setSearchResults((prev) =>
+        prev
+          ? {
+              contacts: prev.contacts.map((c) => (c.id === contactId ? patchContact(c) : c)),
+              messages: prev.messages.map((m) =>
+                m.ticket.contact &&
+                (m.ticket.contactId === contactId || m.ticket.contact.id === contactId)
+                  ? { ...m, ticket: { ...m.ticket, contact: patchContact(m.ticket.contact) } }
+                  : m
+              ),
+            }
+          : prev
+      );
+    },
+    [setSelectedTicket]
+  );
+
+  const fetchAndUpgradeProfilePhoto = useCallback(
+    async (
+      contactId: number,
+      reqSeq: number,
+      currentDisplaySrc: string | null,
+      whatsappId?: number | null,
+      forceRefresh = false
+    ) => {
+      try {
+        const { data } = await api.get<{
+          id: number;
+          profilePicUrl?: string;
+          profileHiresPictureUrl?: string;
+        }>(`/contacts/${contactId}/profile-picture`, {
+          params: {
+            ...(whatsappId ? { whatsappId } : {}),
+            ...(forceRefresh ? { refresh: true } : {}),
+          },
+        });
+
+        if (profilePhotoReqSeqRef.current !== reqSeq) return;
+
+        const remotePreview = data?.profilePicUrl || "";
+        const remoteHires = data?.profileHiresPictureUrl || "";
+
+        syncContactProfileUrls(contactId, remotePreview, remoteHires);
+
+        const candidates = [remoteHires, remotePreview].filter(
+          (url, idx, arr) => Boolean(url) && arr.indexOf(url) === idx
+        );
+
+        let resolvedUrl: string | null = null;
+        for (const candidate of candidates) {
+          if (candidate === currentDisplaySrc && currentDisplaySrc) {
+            resolvedUrl = candidate;
+            break;
+          }
+          const loaded = await preloadImageUrl(candidate);
+          if (profilePhotoReqSeqRef.current !== reqSeq) return;
+          if (loaded) {
+            resolvedUrl = candidate;
+            break;
+          }
+        }
+
+        const nextSrc = resolvedUrl || (!forceRefresh ? currentDisplaySrc : null);
+        setProfilePhotoModal((prev) =>
+          prev && profilePhotoReqSeqRef.current === reqSeq
+            ? {
+                ...prev,
+                src: nextSrc,
+                previewSrc: remotePreview || (!forceRefresh ? prev.previewSrc : null) || null,
+                loadingHighRes: false,
+                notFound: !nextSrc,
+              }
+            : prev
+        );
+      } catch {
+        if (profilePhotoReqSeqRef.current !== reqSeq) return;
+        const fallbackSrc = !forceRefresh ? currentDisplaySrc : null;
+        setProfilePhotoModal((prev) =>
+          prev && profilePhotoReqSeqRef.current === reqSeq
+            ? {
+                ...prev,
+                src: fallbackSrc,
+                loadingHighRes: false,
+                notFound: !fallbackSrc,
+              }
+            : prev
+        );
+      }
+    },
+    [syncContactProfileUrls]
+  );
+
+  const closeProfilePhoto = useCallback(() => {
+    profilePhotoReqSeqRef.current += 1;
+    profilePhotoRefreshedContactRef.current = null;
+    setProfilePhotoModal(null);
+  }, []);
+
+  const openProfilePhoto = useCallback(
+    (contact?: Partial<Contact> | null, whatsappId?: number | null) => {
+      if (!contact) return;
+
+      const reqSeq = ++profilePhotoReqSeqRef.current;
+      profilePhotoRefreshedContactRef.current = null;
+
+      const title = contact.name || contact.number || "Foto de perfil";
+      const subtitle =
+        contact.name && contact.number && contact.name !== contact.number ? contact.number : undefined;
+
+      const rawPreview = contact.profilePicUrl || null;
+      const rawHires = contact.profileHiresPictureUrl || null;
+      const hiresExpired = isWhatsAppCdnUrlExpired(rawHires);
+      const previewExpired = isWhatsAppCdnUrlExpired(rawPreview);
+
+      const initialSrc =
+        (rawHires && !hiresExpired ? rawHires : null) ||
+        (rawPreview && !previewExpired ? rawPreview : null) ||
+        rawHires ||
+        rawPreview ||
+        null;
+
+      const needsFetch = Boolean(
+        contact.id && (!rawHires || hiresExpired || !rawPreview || previewExpired)
+      );
+
+      setProfilePhotoModal({
+        contactId: contact.id,
+        title,
+        subtitle,
+        src: initialSrc,
+        previewSrc: rawPreview,
+        loadingHighRes: needsFetch,
+        notFound: !needsFetch && !initialSrc,
+        whatsappId: whatsappId ?? null,
+      });
+
+      if (needsFetch && contact.id) {
+        void fetchAndUpgradeProfilePhoto(
+          contact.id,
+          reqSeq,
+          initialSrc,
+          whatsappId,
+          hiresExpired || previewExpired
+        );
+      }
+    },
+    [fetchAndUpgradeProfilePhoto]
+  );
+
+  const retryProfilePhotoRefresh = useCallback(
+    (failedSrc: string) => {
+      const current = profilePhotoModalRef.current;
+      if (!current) return;
+
+      const alternatePreview =
+        current.previewSrc &&
+        current.previewSrc !== failedSrc &&
+        !isWhatsAppCdnUrlExpired(current.previewSrc)
+          ? current.previewSrc
+          : null;
+
+      if (!current.contactId || profilePhotoRefreshedContactRef.current === current.contactId) {
+        setProfilePhotoModal({
+          ...current,
+          src: alternatePreview,
+          loadingHighRes: false,
+          notFound: !alternatePreview,
+        });
+        return;
+      }
+
+      profilePhotoRefreshedContactRef.current = current.contactId;
+      const reqSeq = ++profilePhotoReqSeqRef.current;
+
+      setProfilePhotoModal({
+        ...current,
+        src: alternatePreview,
+        loadingHighRes: true,
+        notFound: false,
+      });
+
+      void fetchAndUpgradeProfilePhoto(
+        current.contactId,
+        reqSeq,
+        alternatePreview,
+        current.whatsappId,
+        true
+      );
+    },
+    [fetchAndUpgradeProfilePhoto]
+  );
 
   // REFS to ensure stable callbacks and eliminate infinite re-render loops
   const queuesRef = useRef<Queue[]>([]);
@@ -1295,6 +1533,10 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setContactDrawerOpen,
         zoomedImage,
         setZoomedImage,
+        profilePhotoModal,
+        openProfilePhoto,
+        closeProfilePhoto,
+        retryProfilePhotoRefresh,
         pdfModalData,
         setPdfModalData,
         droppedFiles,

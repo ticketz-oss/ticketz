@@ -11,14 +11,23 @@ import {
   ChevronLeft,
   ChevronRight,
   Reply,
+  Loader2,
+  User,
 } from "lucide-react";
 import { useEscapeKey } from "./useEscapeKey";
 
 interface ImageLightboxModalProps {
+  open?: boolean;
   src: string | null;
   images?: string[];
   imageMeta?: Record<string, { caption?: string; message?: any }>;
   alt?: string;
+  title?: string;
+  subtitle?: string;
+  loadingHighRes?: boolean;
+  emptyMessage?: string;
+  zIndexClassName?: string;
+  onImageError?: (failedSrc: string) => void;
   onClose: () => void;
   onReply?: (message: any) => void;
 }
@@ -33,10 +42,17 @@ const normalizeUrl = (u?: string | null): string => {
 };
 
 export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
+  open = false,
   src,
   images = [],
   imageMeta,
   alt = "Visualização da Imagem",
+  title,
+  subtitle,
+  loadingHighRes = false,
+  emptyMessage,
+  zIndexClassName = "z-[90]",
+  onImageError,
   onClose,
   onReply,
 }) => {
@@ -69,6 +85,13 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const thumbnailStripRef = useRef<HTMLDivElement | null>(null);
+  const prevVisibleRef = useRef(false);
+
+  const currentIndex = currentSrc
+    ? imageList.findIndex((img) => normalizeUrl(img) === normalizeUrl(currentSrc))
+    : -1;
+  const hasMultiple = imageList.length > 1;
+  const isVisible = Boolean(open || currentSrc);
 
   // Sync currentSrc when src or imageList changes
   useEffect(() => {
@@ -85,19 +108,21 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
   }, [src, images, isSrcInList]);
 
   // Use capture-phase Escape listener to close ONLY this lightbox
-  useEscapeKey(onClose, Boolean(currentSrc));
+  useEscapeKey(onClose, isVisible);
 
-  // Reset transforms when image opens or changes
+  // Reset transforms on fresh open or multi-image slide switch (preserve zoom during HD upgrade)
   useEffect(() => {
-    setScale(1);
-    setRotation(0);
-    setPosition({ x: 0, y: 0 });
-  }, [currentSrc]);
-
-  const currentIndex = currentSrc
-    ? imageList.findIndex((img) => normalizeUrl(img) === normalizeUrl(currentSrc))
-    : -1;
-  const hasMultiple = imageList.length > 1;
+    if (!isVisible) {
+      prevVisibleRef.current = false;
+      return;
+    }
+    if (!prevVisibleRef.current || hasMultiple) {
+      setScale(1);
+      setRotation(0);
+      setPosition({ x: 0, y: 0 });
+    }
+    prevVisibleRef.current = true;
+  }, [isVisible, currentSrc, hasMultiple]);
 
   // Scroll active thumbnail into view
   useEffect(() => {
@@ -130,7 +155,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
   // Keyboard navigation (ArrowLeft & ArrowRight)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!currentSrc) return;
+      if (!isVisible || !currentSrc) return;
       if (e.key === "ArrowLeft" && canGoPrev) {
         setCurrentSrc(imageList[currentIndex - 1]);
       } else if (e.key === "ArrowRight" && canGoNext) {
@@ -139,9 +164,9 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentSrc, canGoPrev, canGoNext, currentIndex, imageList]);
+  }, [isVisible, currentSrc, canGoPrev, canGoNext, currentIndex, imageList]);
 
-  if (!currentSrc) return null;
+  if (!isVisible) return null;
 
   const handleZoomIn = () => setScale((prev) => Math.min(prev * 1.3, 5));
   const handleZoomOut = () => setScale((prev) => Math.max(prev / 1.3, 0.5));
@@ -216,7 +241,10 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-[90] bg-black/95 flex flex-col items-center justify-between p-4 select-none animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title || alt}
+      className={`fixed inset-0 ${zIndexClassName} bg-black/95 overscroll-contain flex flex-col items-center justify-between p-4 select-none animate-fadeIn`}
       onClick={onClose}
       onWheel={handleWheel}
       onMouseUp={handleMouseUp}
@@ -224,18 +252,27 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
     >
       {/* Top Floating Controls Bar */}
       <div
-        className="w-full max-w-xl flex items-center justify-between px-4 py-2 bg-gray-900/80 backdrop-blur-md rounded-full border border-white/10 text-white z-10 shadow-2xl"
+        className="w-full max-w-xl flex items-center justify-between px-4 py-2 bg-gray-900/80 backdrop-blur-md rounded-full border border-white/10 text-white z-10 shadow-2xl gap-2"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-1 sm:gap-2">
-          <button
-            type="button"
-            onClick={handleZoomIn}
-            className="p-2 rounded-full hover:bg-white/10 transition text-gray-300 hover:text-white"
-            title="Aumentar zoom (+)"
-          >
-            <ZoomIn size={18} />
-          </button>
+        {title ? (
+          <div className="min-w-0 flex-1 pr-2">
+            <div className="text-xs sm:text-sm font-semibold text-white truncate">{title}</div>
+            {subtitle && <div className="text-[11px] text-gray-400 truncate">{subtitle}</div>}
+          </div>
+        ) : null}
+
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {currentSrc && (
+            <>
+              <button
+                type="button"
+                onClick={handleZoomIn}
+                className="p-2 rounded-full hover:bg-white/10 transition text-gray-300 hover:text-white"
+                title="Aumentar zoom (+)"
+              >
+                <ZoomIn size={18} />
+              </button>
           <button
             type="button"
             onClick={handleZoomOut}
@@ -272,14 +309,16 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
           >
             {isFullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
           </button>
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="p-2 rounded-full hover:bg-white/10 transition text-whatsapp-green hover:text-whatsapp-green-dark"
-            title="Baixar imagem"
-          >
-            <Download size={18} />
-          </button>
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="p-2 rounded-full hover:bg-white/10 transition text-whatsapp-green hover:text-whatsapp-green-dark"
+                title="Baixar imagem"
+              >
+                <Download size={18} />
+              </button>
+            </>
+          )}
           {onReply && currentSrc && imageMeta?.[normalizeUrl(currentSrc)]?.message && (
             <button
               type="button"
@@ -332,18 +371,55 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
           </button>
         )}
 
-        <img
-          src={currentSrc}
-          alt={alt}
-          draggable={false}
-          style={{
-            transform: `translate(${position.x}px, ${position.y}px) scale(${scale}) rotate(${rotation}deg)`,
-            transition: isDragging ? "none" : "transform 0.15s ease-out",
-          }}
-          className="max-h-[72vh] max-w-[88vw] object-contain rounded-lg shadow-2xl pointer-events-auto"
-          onClick={(e) => e.stopPropagation()}
-          onDoubleClick={() => (scale === 1 ? setScale(2) : handleReset())}
-        />
+        {currentSrc ? (
+          <img
+            src={currentSrc}
+            alt={title || alt}
+            draggable={false}
+            onError={() => {
+              if (currentSrc && onImageError) {
+                onImageError(currentSrc);
+              }
+            }}
+            style={{
+              transform: `translate(${position.x}px, ${position.y}px) scale(${scale}) rotate(${rotation}deg)`,
+              transition: isDragging ? "none" : "transform 0.15s ease-out",
+            }}
+            className="max-h-[72vh] max-w-[88vw] object-contain rounded-lg shadow-2xl pointer-events-auto"
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={() => (scale === 1 ? setScale(2) : handleReset())}
+          />
+        ) : loadingHighRes ? (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex flex-col items-center justify-center gap-3 px-6 py-8 rounded-2xl bg-gray-900/80 border border-white/10 text-gray-200 shadow-2xl"
+          >
+            <Loader2 size={32} className="animate-spin text-whatsapp-green" />
+            <span className="text-sm font-medium">Carregando foto em alta resolução...</span>
+          </div>
+        ) : (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex flex-col items-center justify-center gap-3 px-8 py-10 rounded-2xl bg-gray-900/80 border border-white/10 text-gray-300 shadow-2xl text-center max-w-sm"
+          >
+            <div className="w-20 h-20 rounded-full bg-white/10 flex items-center justify-center text-gray-400">
+              <User size={36} />
+            </div>
+            <p className="text-sm font-medium text-gray-200">
+              {emptyMessage || "Este contato não possui foto de perfil pública."}
+            </p>
+          </div>
+        )}
+
+        {loadingHighRes && currentSrc && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gray-900/90 border border-white/15 text-xs text-gray-200 shadow-lg backdrop-blur-md z-20"
+          >
+            <Loader2 size={14} className="animate-spin text-whatsapp-green" />
+            <span>Carregando alta resolução...</span>
+          </div>
+        )}
 
         {/* Right Arrow (Sem loop: desabilitada na última imagem) */}
         {hasMultiple && (

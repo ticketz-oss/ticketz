@@ -30,6 +30,7 @@ export const ContactDrawer: React.FC<ContactDrawerProps> = ({ onOpenImageModal }
     setContactDrawerOpen,
     selectedTicket,
     syncTicketTags,
+    openProfilePhoto,
   } = useTickets();
   const { user } = useAuth();
 
@@ -41,7 +42,10 @@ export const ContactDrawer: React.FC<ContactDrawerProps> = ({ onOpenImageModal }
   const [newNote, setNewNote] = useState("");
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [addingNote, setAddingNote] = useState(false);
-  const [imgError, setImgError] = useState(false);
+  const [erroredUrl, setErroredUrl] = useState<string | null>(null);
+  const drawerAvatarUrl =
+    selectedTicket?.contact?.profilePicUrl || selectedTicket?.contact?.profileHiresPictureUrl;
+  const imgError = Boolean(drawerAvatarUrl && erroredUrl === drawerAvatarUrl);
   const [conversationMessages, setConversationMessages] = useState<Message[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [mediaTab, setMediaTab] = useState<"media" | "docs" | "links">("media");
@@ -206,22 +210,27 @@ export const ContactDrawer: React.FC<ContactDrawerProps> = ({ onOpenImageModal }
         <div className="flex flex-col items-center text-center">
           <div
             onClick={() => {
-              if (contact?.profilePicUrl && !imgError && onOpenImageModal) {
-                onOpenImageModal(contact.profilePicUrl);
+              const avatarUrl = contact?.profilePicUrl || contact?.profileHiresPictureUrl;
+              if (contact?.id) {
+                openProfilePhoto(contact, selectedTicket?.whatsappId);
+              } else if (avatarUrl && !imgError && onOpenImageModal) {
+                onOpenImageModal(avatarUrl);
               }
             }}
             className={`w-20 h-20 rounded-full bg-whatsapp-green/20 text-whatsapp-green font-bold text-xl flex items-center justify-center overflow-hidden shadow-sm mb-2.5 ${
-              contact?.profilePicUrl && !imgError && onOpenImageModal
+              contact?.id || ((contact?.profilePicUrl || contact?.profileHiresPictureUrl) && !imgError && onOpenImageModal)
                 ? "cursor-pointer hover:ring-2 hover:ring-whatsapp-green transition"
                 : ""
             }`}
-            title={contact?.profilePicUrl && !imgError ? "Clique para ampliar a foto" : undefined}
+            title={contact ? "Clique para ampliar a foto" : undefined}
           >
-            {contact?.profilePicUrl && !imgError ? (
+            {(contact?.profilePicUrl || contact?.profileHiresPictureUrl) && !imgError ? (
               <img
-                src={contact.profilePicUrl}
+                src={contact?.profilePicUrl || contact?.profileHiresPictureUrl}
                 alt=""
-                onError={() => setImgError(true)}
+                onError={() =>
+                  setErroredUrl(contact?.profilePicUrl || contact?.profileHiresPictureUrl || null)
+                }
                 className="w-full h-full object-cover"
               />
             ) : (
