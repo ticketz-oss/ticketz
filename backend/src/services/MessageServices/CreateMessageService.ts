@@ -11,6 +11,7 @@ interface MessageData {
   id: string;
   ticketId: number;
   body: string;
+  userId?: number;
   contactId?: number;
   fromMe?: boolean;
   read?: boolean;
@@ -20,6 +21,10 @@ interface MessageData {
   ack?: number;
   queueId?: number;
   channel?: string;
+  quotedMsgId?: string;
+  remoteJid?: string;
+  participant?: string;
+  dataJson?: string;
   createdAt?: Date;
 }
 interface Request {

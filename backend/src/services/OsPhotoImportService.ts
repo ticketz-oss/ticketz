@@ -1,6 +1,7 @@
 import fs from "fs";
 import axios from "axios";
 import { Transform } from "stream";
+import { Op } from "sequelize";
 import {
   downloadContentFromMessage,
   normalizeMessageContent,
@@ -13,6 +14,7 @@ import Whatsapp from "../models/Whatsapp";
 import Message from "../models/Message";
 import Ticket from "../models/Ticket";
 import Contact from "../models/Contact";
+import CreateMessageService from "./MessageServices/CreateMessageService";
 
 export interface OsPhotoConfig {
   enabled: boolean;
@@ -542,7 +544,124 @@ async function sendReceiverRequest(payload: unknown): Promise<any> {
   throw lastErr;
 }
 
-async function reactAndNotify(
+async function resolveGroupTicketForReaction(
+  wbot: Session,
+  groupJid: string,
+  items: QueuedPhotoItem[],
+  explicitTicket?: Ticket
+): Promise<Ticket | null> {
+  if (explicitTicket?.id) return explicitTicket;
+  const itemTicket = items.find(i => i.ticket?.id)?.ticket;
+  if (itemTicket?.id) return itemTicket;
+
+  const lookupOnce = async (): Promise<Ticket | null> => {
+    const itemIds = items.map(i => i.messageId).filter(Boolean);
+    if (itemIds.length > 0) {
+      const msgWithTicket = await Message.findOne({
+        where: { id: { [Op.in]: itemIds } },
+        include: [{ model: Ticket, as: "ticket" }],
+        order: [["createdAt", "DESC"]]
+      });
+      if (msgWithTicket?.ticket) {
+        return msgWithTicket.ticket;
+      }
+    }
+
+    const whatsappId = wbot?.id;
+    const whatsapp = whatsappId ? await Whatsapp.findByPk(whatsappId) : null;
+    const cleanNumber = groupJid.split("@")[0];
+    const contactWhere: any = {
+      isGroup: true,
+      number: { [Op.in]: [groupJid, cleanNumber] }
+    };
+    if (whatsapp?.companyId) {
+      contactWhere.companyId = whatsapp.companyId;
+    }
+
+    const groupContact = await Contact.findOne({ where: contactWhere });
+    if (!groupContact) return null;
+
+    const ticketWhere: any = {
+      contactId: groupContact.id,
+      companyId: groupContact.companyId
+    };
+    if (whatsappId) {
+      ticketWhere.whatsappId = whatsappId;
+    }
+
+    return Ticket.findOne({
+      where: ticketWhere,
+      order: [["id", "DESC"]]
+    });
+  };
+
+  const found = await lookupOnce();
+  if (found) return found;
+
+  if (getOsPhotoConfig().allowTicket) {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    return lookupOnce();
+  }
+
+  return null;
+}
+
+async function persistAutoReaction(
+  ticket: Ticket,
+  groupJid: string,
+  item: QueuedPhotoItem,
+  emoji: string,
+  sentReaction: proto.IWebMessageInfo | undefined
+): Promise<void> {
+  try {
+    const reactionMsgId =
+      sentReaction?.key?.id ||
+      `osreact-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    markSeenId(botSentMessageIds, reactionMsgId);
+
+    const serializedMsg: Record<string, any> = sentReaction
+      ? { ...sentReaction }
+      : {
+          key: { id: reactionMsgId, remoteJid: groupJid, fromMe: true },
+          messageTimestamp: Math.floor(Date.now() / 1000)
+        };
+
+    if (!serializedMsg.message?.reactionMessage) {
+      serializedMsg.message = {
+        ...(serializedMsg.message || {}),
+        reactionMessage: {
+          key: item.key,
+          text: emoji,
+          senderTimestampMs: Date.now()
+        }
+      };
+    }
+
+    await CreateMessageService({
+      messageData: {
+        id: reactionMsgId,
+        ticketId: ticket.id,
+        body: emoji || "reaction",
+        fromMe: true,
+        read: true,
+        mediaType: "reactionMessage",
+        quotedMsgId: item.messageId,
+        ack: sentReaction?.status || 1,
+        remoteJid: groupJid,
+        dataJson: JSON.stringify(serializedMsg),
+        createdAt: new Date()
+      },
+      companyId: ticket.companyId
+    });
+  } catch (err) {
+    logger.warn(
+      { err, groupJid, messageId: item.messageId },
+      "[OsPhotoImport] Failed to persist group reaction in ticket"
+    );
+  }
+}
+
+export async function reactAndNotify(
   wbot: Session,
   groupJid: string,
   items: QueuedPhotoItem[],
@@ -550,14 +669,27 @@ async function reactAndNotify(
   replyText?: string,
   ticket?: Ticket
 ): Promise<void> {
+  const targetTicket = await resolveGroupTicketForReaction(
+    wbot,
+    groupJid,
+    items,
+    ticket
+  ).catch(() => null);
+
   for (const item of items) {
     try {
-      await wbot.sendMessage(groupJid, {
+      const sentReaction = await wbot.sendMessage(groupJid, {
         react: {
           text: emoji,
           key: item.key
         }
       });
+      if (sentReaction?.key?.id) {
+        markSeenId(botSentMessageIds, sentReaction.key.id);
+      }
+      if (targetTicket) {
+        await persistAutoReaction(targetTicket, groupJid, item, emoji, sentReaction);
+      }
     } catch (err) {
       logger.warn(
         { err, groupJid, messageId: item.messageId },

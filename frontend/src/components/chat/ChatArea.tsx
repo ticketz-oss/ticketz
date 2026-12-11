@@ -7,6 +7,7 @@ import { useTickets } from "../../context/TicketsContext";
 import api from "../../services/api";
 import socketService from "../../services/socket";
 import type { Message, MediaUploadItem } from "../../types";
+import { buildReactionAuthorsMap, getBubbleReactions } from "../../utils/reactions";
 import { Shield, MessageSquare, UploadCloud, Clock, CheckCircle2, RotateCcw, Loader2, Mic, ChevronDown, Search, X, ChevronUp } from "lucide-react";
 import MediaPreviewModal from "../common/MediaPreviewModal";
 import { ImageLightboxModal } from "../common/ImageLightboxModal";
@@ -56,7 +57,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
   const [infoMessage, setInfoMessage] = useState<Message | null>(null);
   const [historyMessage, setHistoryMessage] = useState<Message | null>(null);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
-  const [localReactions, setLocalReactions] = useState<Record<string, string[]>>({});
+  const [optimisticReactions, setOptimisticReactions] = useState<Record<string, string>>({});
   const [floatingDateLabel, setFloatingDateLabel] = useState<string>("");
   const [isScrollingDate, setIsScrollingDate] = useState<boolean>(false);
   const scrollDateTimeoutRef = useRef<any>(null);
@@ -96,6 +97,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
     setInfoMessage(null);
     setHistoryMessage(null);
     setEditingMessage(null);
+    setOptimisticReactions({});
     setVisibleLimit(INITIAL_VISIBLE_COUNT);
     setChatSearchOpen(false);
     setChatSearchQuery("");
@@ -180,12 +182,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
         let changed = false;
         for (const m of latestList) {
           const existing = map.get(String(m.id));
+          const existingRepliesCount = Array.isArray((existing as any)?.replies)
+            ? (existing as any).replies.length
+            : 0;
+          const nextRepliesCount = Array.isArray((m as any)?.replies)
+            ? (m as any).replies.length
+            : 0;
           if (
             !existing ||
             existing.ack !== m.ack ||
             existing.body !== m.body ||
             existing.isDeleted !== m.isDeleted ||
-            existing.isEdited !== m.isEdited
+            existing.isEdited !== m.isEdited ||
+            existingRepliesCount !== nextRepliesCount
           ) {
             changed = true;
           }
@@ -218,7 +227,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
           if (prev.some((m) => m.id === data.message.id)) return prev;
           return [...prev, data.message];
         });
-        setTimeout(scrollToBottom, 60);
+        if (data.message.mediaType === "reactionMessage") {
+          const targetId = (data.message.quotedMsgId || "").replace(/-\d+$/, "");
+          if (data.message.fromMe && targetId) {
+            setOptimisticReactions((prev) => {
+              if (!(targetId in prev)) return prev;
+              const next = { ...prev };
+              delete next[targetId];
+              return next;
+            });
+          }
+        } else {
+          setTimeout(scrollToBottom, 60);
+        }
       } else if (data.action === "update" && isMatch) {
         setMessages((prev) =>
           prev.map((m) => (m.id === data.message.id ? { ...m, ...data.message } : m))
@@ -327,28 +348,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
     scrollToBottom(true);
   };
 
-  const handleReactMessage = async (msg: Message, emoji: string) => {
-    if (!selectedTicket?.id) return;
-    try {
-      const currentList = localReactions[msg.id] || [];
-      const hasReaction = currentList.includes(emoji);
-      const emojiToSend = hasReaction ? "" : emoji;
-
-      setLocalReactions((prev) => {
-        const current = prev[msg.id] || [];
-        const next = hasReaction ? current.filter((e) => e !== emoji) : [...current, emoji];
-        return { ...prev, [msg.id]: next };
-      });
-
-      await api.post(`/messages/react/${msg.id}`, {
-        ticketId: selectedTicket.id,
-        emoji: emojiToSend,
-      });
-    } catch (err) {
-      console.error("Error reacting to message:", err);
-    }
-  };
-
   const handleDeleteMessage = async (msg: Message) => {
     if (!window.confirm("Deseja realmente apagar esta mensagem para todos?")) return;
     try {
@@ -380,41 +379,35 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
 
   // Separate reactions and album wrappers from visible messages
   const visibleMessages: Message[] = [];
-  const reactionsMap: Record<string, string[]> = { ...localReactions };
-
-  const addReactionToMap = (rawTargetId?: string | null, emojiBody?: string | null) => {
-    if (!rawTargetId || !emojiBody || emojiBody === "reaction") return;
-    // Handle both exact message id and synthetic `${quotedId}-${ticketId}` cross-ticket ids
-    const cleanTargetId = rawTargetId.replace(/-\d+$/, "");
-    const targets = rawTargetId !== cleanTargetId ? [rawTargetId, cleanTargetId] : [rawTargetId];
-    for (const tId of targets) {
-      if (!reactionsMap[tId]) {
-        reactionsMap[tId] = [];
-      }
-      if (!reactionsMap[tId].includes(emojiBody)) {
-        reactionsMap[tId].push(emojiBody);
-      }
-    }
-  };
+  const reactionAuthorsMap = buildReactionAuthorsMap(messages, optimisticReactions);
 
   messages.forEach((msg) => {
-    // 1. Collect reactions stored in message.replies (returned by ListMessagesService on load/reload)
-    const msgReplies = (msg as any).replies;
-    if (Array.isArray(msgReplies)) {
-      msgReplies.forEach((rep: any) => {
-        if (rep?.mediaType === "reactionMessage") {
-          addReactionToMap(rep.quotedMsgId || msg.id, rep.body);
-        }
-      });
-    }
-
-    // 2. Collect real-time standalone reactionMessage events arriving over WebSocket
-    if (msg.mediaType === "reactionMessage") {
-      addReactionToMap(msg.quotedMsgId || msg.quotedMsg?.id, msg.body);
-    } else if (!isAlbumStubMessage(msg)) {
+    if (msg.mediaType !== "reactionMessage" && !isAlbumStubMessage(msg)) {
       visibleMessages.push(msg);
     }
   });
+
+  const handleReactMessage = async (msg: Message, emoji: string) => {
+    if (!selectedTicket?.id) return;
+    try {
+      const cleanId = msg.id.replace(/-\d+$/, "");
+      const myCurrentEmoji = reactionAuthorsMap[cleanId]?.get("me") || "";
+      const hasReaction = myCurrentEmoji === emoji;
+      const emojiToSend = hasReaction ? "" : emoji;
+
+      setOptimisticReactions((prev) => ({
+        ...prev,
+        [cleanId]: emojiToSend,
+      }));
+
+      await api.post(`/messages/react/${msg.id}`, {
+        ticketId: selectedTicket.id,
+        emoji: emojiToSend,
+      });
+    } catch (err) {
+      console.error("Error reacting to message:", err);
+    }
+  };
 
   const totalVisible = visibleMessages.length;
   const hasOlderMessages = totalVisible > visibleLimit;
@@ -1016,6 +1009,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
                     prevMsg.ticketId &&
                     message.ticketId !== prevMsg.ticketId;
 
+                  const albumParentId = getAlbumParentId(message);
+                  const reactionTargetIds = albumParentId
+                    ? [...group.map((gm) => gm.id), albumParentId]
+                    : group.map((gm) => gm.id);
+                  const bubbleReactions = getBubbleReactions(
+                    reactionTargetIds,
+                    reactionAuthorsMap
+                  );
+
                   return (
                     <div key={message.id} data-msg-date={message.createdAt} className="w-full">
                       {isDateChanged && dateLabel && (
@@ -1035,9 +1037,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({ onBackMobile }) => {
                       <MessageItem
                         message={message}
                         albumMessages={group.length > 1 ? group : undefined}
-                        reactions={Array.from(
-                          new Set(group.flatMap((gm) => reactionsMap[gm.id] || []))
-                        )}
+                        reactions={bubbleReactions}
                         onOpenImageModal={(url) => setZoomedImage(url)}
                         onOpenPdfModal={(url, filename) => setPdfModalData({ url, filename })}
                         onReply={(msg) => setReplyingMessage(msg)}

@@ -76,6 +76,7 @@ import { randomValue } from "../../helpers/randomValue";
 import { getJidOf } from "./getJidOf";
 import { verifyContact } from "./verifyContact";
 import { decryptMessageEdit } from "./decryptMessageEdit";
+import { decryptMessageReaction } from "./decryptMessageReaction";
 import GetTicketWbot from "../../helpers/GetTicketWbot";
 import saveMediaToFile from "../../helpers/saveMediaFile";
 import { _t } from "../TranslationServices/i18nService";
@@ -322,13 +323,23 @@ type QuotedMessage = {
  * @return {QuotedMessage} - object containing quotedId and quotedMsg
  */
 const getQuotedMessage = (msg: proto.IWebMessageInfo): QuotedMessage => {
-  const message = extractMessageContent(msg.message)[
-    Object.keys(msg?.message).values().next().value
-  ];
+  const unpacked = (normalizeMessageContent(msg?.message) || msg?.message) as
+    | Record<string, any>
+    | undefined;
+  const contentType = unpacked ? getContentType(unpacked as proto.IMessage) : undefined;
+  const message =
+    (contentType && unpacked?.[contentType]) ||
+    (msg?.message &&
+      extractMessageContent(msg.message)[
+        Object.keys(msg.message).values().next().value
+      ]);
 
   return {
     quotedId:
-      message?.contextInfo?.stanzaId || msg?.message?.reactionMessage?.key?.id,
+      message?.contextInfo?.stanzaId ||
+      unpacked?.reactionMessage?.key?.id ||
+      msg?.message?.reactionMessage?.key?.id ||
+      unpacked?.encReactionMessage?.targetMessageKey?.id,
     quotedMsg: message?.contextInfo?.quotedMessage,
     participant: message?.contextInfo?.participant
   };
@@ -997,6 +1008,11 @@ export const verifyMessage = async (
   const body = await getBodyMessage(msg?.message);
   const msgDate = getWAMessageDate(msg);
 
+  const unpackedMessage = (normalizeMessageContent(msg?.message) || msg?.message) as
+    | Record<string, any>
+    | undefined;
+  const isReaction = Boolean(unpackedMessage?.reactionMessage);
+
   const messageData = {
     id: msg.key.id,
     ticketId: ticket.id,
@@ -1004,12 +1020,12 @@ export const verifyMessage = async (
     contactId: msg.key.fromMe ? undefined : contact.id,
     body,
     fromMe: msg.key.fromMe,
-    mediaType: msg.message?.reactionMessage
+    mediaType: isReaction
       ? "reactionMessage"
       : msg.message?.albumMessage
       ? "album"
       : null,
-    read: msg.key.fromMe,
+    read: msg.key.fromMe || isReaction,
     quotedMsgId: quotedMsg?.id,
     ack: msg.status || 0,
     remoteJid: msg.key.remoteJid,
@@ -1019,11 +1035,13 @@ export const verifyMessage = async (
     isEdited: false
   };
 
-  await updateTicketLastMessageWithDate(
-    ticket,
-    body.substring(0, 255).replace(/\n/g, " "),
-    msgDate
-  );
+  if (!isReaction) {
+    await updateTicketLastMessageWithDate(
+      ticket,
+      body.substring(0, 255).replace(/\n/g, " "),
+      msgDate
+    );
+  }
 
   const newMessage = await CreateMessageService({
     messageData,
@@ -1031,7 +1049,7 @@ export const verifyMessage = async (
     skipWebsocket
   });
 
-  if (!msg.key.fromMe && ticket.status === "closed") {
+  if (!isReaction && !msg.key.fromMe && ticket.status === "closed") {
     await updateTicket(ticket, { status: "pending" });
     await ticket.reload({
       include: [
@@ -1260,6 +1278,7 @@ const isValidMsg = (msg: proto.IWebMessageInfo): boolean => {
       msgType === "mediaMessage" ||
       msgType === "contactsArrayMessage" ||
       msgType === "reactionMessage" ||
+      msgType === "encReactionMessage" ||
       msgType === "ephemeralMessage" ||
       msgType === "protocolMessage" ||
       msgType === "listResponseMessage" ||
@@ -1824,6 +1843,45 @@ const handleMessage = async (
       }
     }
 
+    const encReaction = (normalizeMessageContent(msg.message) || msg.message)
+      ?.encReactionMessage;
+    if (encReaction) {
+      const targetId = encReaction.targetMessageKey?.id;
+      if (!targetId) {
+        return;
+      }
+      const originalDbMessage = await Message.findOne({
+        where: { id: targetId }
+      });
+      if (!originalDbMessage?.dataJson) {
+        logger.debug(
+          { targetId },
+          "[encReaction] Target message not found or missing dataJson"
+        );
+        return;
+      }
+      let originalMsg: proto.IWebMessageInfo | null = null;
+      try {
+        originalMsg = JSON.parse(originalDbMessage.dataJson);
+      } catch {
+        return;
+      }
+      const decryptedReaction =
+        originalMsg && decryptMessageReaction(msg, originalMsg, wbot);
+      if (!decryptedReaction) {
+        logger.debug(
+          { targetId },
+          "[encReaction] Unable to decrypt encrypted group reaction"
+        );
+        return;
+      }
+      msg.message = {
+        ...(msg.message || {}),
+        reactionMessage: decryptedReaction
+      };
+      delete (msg.message as any).encReactionMessage;
+    }
+
     const bodyMessage = await getBodyMessage(msg?.message);
     const msgType = getTypeMessage(msg);
 
@@ -2009,6 +2067,7 @@ const handleMessage = async (
 
     const findOnly = [
       "reactionMessage",
+      "encReactionMessage",
       "stickerMessage",
       "editedMessage",
       "protocolMessage"
@@ -2020,7 +2079,7 @@ const handleMessage = async (
       companyId,
       {
         groupContact,
-        incrementUnread: !msg.key.fromMe,
+        incrementUnread: !msg.key.fromMe && msgType !== "reactionMessage",
         findOnly,
         queue: queueId
           ? (await Queue.findByPk(queueId)) || defaultQueue

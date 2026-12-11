@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import type { Message } from "../../types";
+import type { MessageReactionBadge } from "../../utils/reactions";
 import { getBackendUrl } from "../../services/api";
 import { CustomAudioPlayer } from "../common/CustomAudioPlayer";
 import { WhatsAppFormattedText } from "../common/WhatsAppFormattedText";
@@ -34,7 +35,7 @@ import { LocationCard } from "./LocationCard";
 
 interface MessageItemProps {
   message: Message;
-  reactions?: string[];
+  reactions?: Array<string | MessageReactionBadge>;
   onOpenImageModal: (url: string) => void;
   onOpenPdfModal?: (url: string, filename: string) => void;
   onReply?: (message: Message) => void;
@@ -385,7 +386,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       id={`msg-${message.id}`}
       ref={itemContainerRef}
       onContextMenu={handleContextMenu}
-      className={`group relative flex w-full my-1 px-4 ${fromMe ? "justify-end" : "justify-start"}`}
+      className={`group relative flex w-full px-4 ${
+        reactions.length > 0 ? "mt-1 mb-3.5" : "my-1"
+      } ${fromMe ? "justify-end" : "justify-start"}`}
     >
       {/* Main Message Bubble */}
       <div
@@ -847,19 +850,34 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
 
         {/* Reaction badge at bottom of message */}
-        {reactions.length > 0 && (
-          <div
-            onClick={() => onReact?.(message, reactions[0])}
-            className={`absolute -bottom-2.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white dark:bg-whatsapp-dark-panel border border-whatsapp-light-border dark:border-whatsapp-dark-border shadow text-[11px] cursor-pointer hover:scale-110 transition select-none z-10 ${
-              fromMe ? "right-2" : "left-2"
-            }`}
-            title="Clique para remover ou alternar reação"
-          >
-            {reactions.map((r, i) => (
-              <span key={i}>{r}</span>
-            ))}
-          </div>
-        )}
+        {reactions.length > 0 && (() => {
+          const normalized = reactions.map((r) =>
+            typeof r === "string" ? { emoji: r, count: 1, hasMine: false } : r
+          );
+          const firstMineOrAny = normalized.find((r) => r.hasMine) || normalized[0];
+          return (
+            <div
+              onClick={() => firstMineOrAny && onReact?.(message, firstMineOrAny.emoji)}
+              className={`absolute -bottom-2.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white dark:bg-whatsapp-dark-panel border shadow text-[11px] cursor-pointer hover:scale-110 transition select-none z-10 ${
+                normalized.some((r) => r.hasMine)
+                  ? "border-whatsapp-green/60"
+                  : "border-whatsapp-light-border dark:border-whatsapp-dark-border"
+              } ${fromMe ? "right-2" : "left-2"}`}
+              title="Clique para remover ou alternar reação"
+            >
+              {normalized.map((r, i) => (
+                <span key={`${r.emoji}-${i}`} className="inline-flex items-center gap-0.5 leading-none">
+                  <span>{r.emoji}</span>
+                  {r.count > 1 && (
+                    <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-300">
+                      {r.count}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+          );
+        })()}
       </div>
 
       {/* WhatsApp Dropdown Context Menu */}
