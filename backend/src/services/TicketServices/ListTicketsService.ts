@@ -27,6 +27,7 @@ interface Request {
   isSearch?: boolean;
   searchParam?: string;
   nextUpdatedAt?: string;
+  nextTicketId?: number;
   status?: string;
   groups?: string;
   date?: string;
@@ -47,12 +48,14 @@ interface Request {
 interface Response {
   tickets: Ticket[];
   count: number | null;
+  hasMore: boolean;
 }
 
 const ListTicketsService = async ({
   isSearch = false,
   searchParam = "",
   nextUpdatedAt,
+  nextTicketId,
   queueIds,
   contactId,
   tags,
@@ -312,7 +315,8 @@ const ListTicketsService = async ({
     };
   }
 
-  const limit = all ? undefined : 40;
+  const pageLimit = 40;
+  const limit = all ? undefined : pageLimit + 1;
 
   if (!all && nextUpdatedAt) {
     const parsedNextUpdatedAt = new Date(nextUpdatedAt);
@@ -321,9 +325,22 @@ const ListTicketsService = async ({
       throw new AppError("ERR_INVALID_NEXT_UPDATED_AT", 400);
     }
 
-    andedOrs.push({
-      updatedAt: { [Op.lt]: parsedNextUpdatedAt }
-    });
+    const parsedNextTicketId = Number(nextTicketId);
+    if (Number.isFinite(parsedNextTicketId) && parsedNextTicketId > 0) {
+      andedOrs.push({
+        [Op.or]: [
+          { updatedAt: { [Op.lt]: parsedNextUpdatedAt } },
+          {
+            updatedAt: parsedNextUpdatedAt,
+            id: { [Op.lt]: parsedNextTicketId }
+          }
+        ]
+      });
+    } else {
+      andedOrs.push({
+        updatedAt: { [Op.lt]: parsedNextUpdatedAt }
+      });
+    }
   }
 
   if (minUpdatedAt) {
@@ -350,7 +367,7 @@ const ListTicketsService = async ({
     companyId
   };
 
-  const tickets = await Ticket.findAll({
+  const rawTickets = await Ticket.findAll({
     where: whereCondition,
     include: includeCondition,
     limit,
@@ -361,9 +378,13 @@ const ListTicketsService = async ({
     subQuery: false
   });
 
+  const hasMore = !all && rawTickets.length > pageLimit;
+  const tickets = hasMore ? rawTickets.slice(0, pageLimit) : rawTickets;
+
   return {
     tickets,
-    count: null
+    count: null,
+    hasMore
   };
 };
 

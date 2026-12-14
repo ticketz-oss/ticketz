@@ -4,7 +4,7 @@ import { useSettingsContext } from "../../context/SettingsContext";
 import { MessageSquare, Clock, CheckCircle2, Users } from "lucide-react";
 
 export const TabsBar: React.FC = () => {
-  const { tab, setTab, tabCounts } = useTickets();
+  const { tab, setTab, tabCounts, tabHasMore, hasMoreTickets } = useTickets();
   const { settings } = useSettingsContext();
 
   // If CheckMsgIsGroup is "enabled", ignore groups is active -> hide groups tab
@@ -63,6 +63,13 @@ export const TabsBar: React.FC = () => {
       {visibleTabs.map((t) => {
         const isActive = tab === t.id;
         const Icon = t.icon;
+        const hasMoreBadge = isActive
+          ? hasMoreTickets
+          : t.id === "open"
+          ? tabHasMore.open
+          : t.id === "pending"
+          ? tabHasMore.pending
+          : false;
 
         return (
           <button
@@ -84,7 +91,7 @@ export const TabsBar: React.FC = () => {
                     isActive ? t.color : "bg-gray-200 dark:bg-whatsapp-dark-hover text-gray-600 dark:text-gray-300"
                   }`}
                 >
-                  {t.count > 999 ? "999+" : t.count}
+                  {t.count > 999 ? "999+" : `${t.count}${hasMoreBadge ? "+" : ""}`}
                 </span>
               )}
             </div>

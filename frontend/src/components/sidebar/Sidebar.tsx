@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import SidebarHeader from "./SidebarHeader";
 import TabsBar from "./TabsBar";
 import SearchBar from "./SearchBar";
@@ -60,6 +60,10 @@ export const Sidebar: React.FC = () => {
   const {
     tickets,
     loading,
+    loadingMore,
+    hasMoreTickets,
+    loadMoreTickets,
+    tab,
     selectedTicket,
     setSelectedTicket,
     searchQuery,
@@ -76,6 +80,45 @@ export const Sidebar: React.FC = () => {
     whatsapps,
     openProfilePhoto,
   } = useTickets();
+
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (listScrollRef.current) {
+      listScrollRef.current.scrollTop = 0;
+    }
+  }, [tab]);
+
+  useEffect(() => {
+    if (searchQuery.trim() || !hasMoreTickets || loading || loadingMore) return;
+    const root = listScrollRef.current;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!root || !sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadMoreTickets();
+        }
+      },
+      {
+        root,
+        rootMargin: "160px",
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreTickets, loading, loadingMore, loadMoreTickets, searchQuery, tickets.length]);
+
+  const handleListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (searchQuery.trim() || !hasMoreTickets || loading || loadingMore) return;
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
+      void loadMoreTickets();
+    }
+  };
 
   const hasConnectionWarning = whatsapps.some(
     (w) =>
@@ -101,7 +144,11 @@ export const Sidebar: React.FC = () => {
         onResolveTicket={(ticket) => resolveTicket(ticket.id)}
       />
 
-      <div className="flex-1 overflow-y-auto">
+      <div
+        ref={listScrollRef}
+        onScroll={handleListScroll}
+        className="flex-1 overflow-y-auto"
+      >
         {loading && tickets.length === 0 && !searchQuery ? (
           <div className="flex flex-col items-center justify-center h-48 text-gray-400">
             <Loader2 className="animate-spin mb-2" size={24} />
@@ -223,16 +270,40 @@ export const Sidebar: React.FC = () => {
             </span>
           </div>
         ) : (
-          tickets.map((ticket) => (
-            <TicketListItem
-              key={ticket.id}
-              ticket={ticket}
-              isSelected={selectedTicket?.id === ticket.id}
-              onSelect={() => setSelectedTicket(ticket)}
-              onPeek={(t) => setPeekTicket(t)}
-              onResolve={(t) => resolveTicket(t.id)}
-            />
-          ))
+          <>
+            {tickets.map((ticket) => (
+              <TicketListItem
+                key={ticket.id}
+                ticket={ticket}
+                isSelected={selectedTicket?.id === ticket.id}
+                onSelect={() => setSelectedTicket(ticket)}
+                onPeek={(t) => setPeekTicket(t)}
+                onResolve={(t) => resolveTicket(t.id)}
+              />
+            ))}
+
+            {/* Infinite scroll sentinel & status footer */}
+            <div ref={loadMoreSentinelRef} className="py-3 px-4 flex justify-center">
+              {loadingMore ? (
+                <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                  <Loader2 size={14} className="animate-spin text-whatsapp-green" />
+                  <span>Carregando conversas mais antigas...</span>
+                </div>
+              ) : hasMoreTickets ? (
+                <button
+                  type="button"
+                  onClick={() => void loadMoreTickets()}
+                  className="text-xs font-medium text-whatsapp-green hover:underline cursor-pointer"
+                >
+                  Carregar conversas mais antigas
+                </button>
+              ) : tickets.length > 40 ? (
+                <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                  Fim da lista • {tickets.length} conversas carregadas
+                </span>
+              ) : null}
+            </div>
+          </>
         )}
       </div>
 

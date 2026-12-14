@@ -64,11 +64,14 @@ interface TabCounts {
 interface TicketsContextType {
   tickets: Ticket[];
   loading: boolean;
+  loadingMore: boolean;
+  hasMoreTickets: boolean;
   selectedTicket: Ticket | null;
   setSelectedTicket: (ticket: Ticket | null) => void;
   tab: TabType;
   setTab: (tab: TabType) => void;
   tabCounts: TabCounts;
+  tabHasMore: { open: boolean; pending: boolean };
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   searchResults: SearchResults | null;
@@ -123,6 +126,7 @@ interface TicketsContextType {
     whatsappId?: number;
   }) => Promise<Ticket | null>;
   fetchTickets: () => Promise<void>;
+  loadMoreTickets: () => Promise<void>;
   refreshAll: () => Promise<void>;
 }
 
@@ -133,6 +137,12 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const { notifyNewMessage } = useNotification();
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMoreTickets, setHasMoreTickets] = useState(false);
+  const [tabHasMore, setTabHasMore] = useState<{ open: boolean; pending: boolean }>({
+    open: false,
+    pending: false,
+  });
   const [selectedTicket, setSelectedTicketState] = useState<Ticket | null>(() => {
     try {
       const stored = localStorage.getItem("chatv2_selected_ticket");
@@ -474,7 +484,13 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const privateLinesHiddenRef = useRef<boolean>(privateLinesHidden);
   const selectedTicketRef = useRef<Ticket | null>(null);
   const previousTicketIdRef = useRef<number | null>(null);
+  const ticketsRef = useRef<Ticket[]>([]);
+  const ticketsCursorRef = useRef<{ updatedAt: string; id: number } | null>(null);
+  const hasMoreTicketsRef = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const fetchSeqRef = useRef(0);
 
+  useEffect(() => { ticketsRef.current = tickets; }, [tickets]);
   useEffect(() => { queuesRef.current = queues; }, [queues]);
   useEffect(() => { whatsappsRef.current = whatsapps; }, [whatsapps]);
   useEffect(() => { selectedQueueIdsRef.current = selectedQueueIds; }, [selectedQueueIds]);
@@ -513,72 +529,9 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return [1];
   }, [user?.queues]);
 
-  // 1. Fetch Tab Counts without triggering re-fetch of tickets
-  const fetchTabCounts = useCallback(async () => {
-    if (!isAuth) return;
-    try {
-      const qIds = getQueueIds();
-      const baseParams = {
-        showAll: showAllRef.current ? "true" : "false",
-        queueIds: JSON.stringify(qIds),
-      };
-
-      const [openRes, pendingRes] = await Promise.allSettled([
-        api.get<{ count: number; tickets: Ticket[] }>("/tickets", {
-          params: { ...baseParams, status: "open" },
-        }),
-        api.get<{ count: number; tickets: Ticket[] }>("/tickets", {
-          params: { ...baseParams, status: "pending" },
-        }),
-      ]);
-
-      const openCount =
-        openRes.status === "fulfilled"
-          ? (openRes.value.data.count ?? openRes.value.data.tickets?.length ?? 0)
-          : 0;
-      const pendingCount =
-        pendingRes.status === "fulfilled"
-          ? (pendingRes.value.data.count ?? pendingRes.value.data.tickets?.length ?? 0)
-          : 0;
-
-      setTabCounts((prev) => ({
-        ...prev,
-        open: openCount,
-        pending: pendingCount,
-      }));
-    } catch (err) {
-      console.error("Error fetching tab counts:", err);
-    }
-  }, [isAuth, getQueueIds]);
-
-  // 2. Fetch Tickets for current tab & filters
-  const fetchTickets = useCallback(async () => {
-    if (!isAuth) return;
-
-    // Only display full spinner if list is currently empty to prevent UI epilepsy/flickering
-    setTickets((prev) => {
-      if (prev.length === 0) setLoading(true);
-      return prev;
-    });
-
-    try {
-      const qIds = getQueueIds();
-      const currentTab = tabRef.current;
-      const currentShowAll = showAllRef.current;
-
-      const params: Record<string, any> = {
-        status: currentTab === "groups" ? "open" : currentTab,
-        showAll: currentShowAll ? "true" : "false",
-        queueIds: JSON.stringify(qIds),
-      };
-
-      if (currentTab === "groups") {
-        params.groups = "true";
-      }
-
-      const { data } = await api.get<{ tickets: Ticket[]; count: number }>("/tickets", { params });
-
-      let list = data.tickets || [];
+  const filterTicketsForUser = useCallback(
+    (rawList: Ticket[]): Ticket[] => {
+      let list = rawList;
 
       // 1. Filter by connection if selected in dropdown
       const wId = selectedWhatsappIdRef.current;
@@ -595,18 +548,129 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       // 3. Trava de Linha e Fila Particular (O CADEADO)
-      // When privateLinesHidden is TRUE (default):
-      // Hide ANY ticket whose queue is particular OR whose connection is particular/private!
-      // This applies EVEN IF showAll ("Todos") is active!
       if (privateLinesHiddenRef.current) {
         list = list.filter((t) => {
           const qName = t.queue?.name || "";
           const wName = t.whatsapp?.name || "";
-          const isPrivQ = isPrivateName(qName);
-          const isPrivW = isWhatsappPrivate(t.whatsappId, wName);
-          return !isPrivQ && !isPrivW;
+          return !isPrivateName(qName) && !isWhatsappPrivate(t.whatsappId, wName);
         });
       }
+
+      return list;
+    },
+    [user?.id]
+  );
+
+  // 1. Fetch Tab Counts without triggering re-fetch of tickets
+  const fetchTabCounts = useCallback(async () => {
+    if (!isAuth) return;
+    try {
+      const qIds = getQueueIds();
+      const baseParams = {
+        showAll: showAllRef.current ? "true" : "false",
+        queueIds: JSON.stringify(qIds),
+      };
+
+      const [openRes, pendingRes] = await Promise.allSettled([
+        api.get<{ count: number | null; tickets: Ticket[]; hasMore?: boolean }>("/tickets", {
+          params: { ...baseParams, status: "open" },
+        }),
+        api.get<{ count: number | null; tickets: Ticket[]; hasMore?: boolean }>("/tickets", {
+          params: { ...baseParams, status: "pending" },
+        }),
+      ]);
+
+      const openFiltered =
+        openRes.status === "fulfilled"
+          ? filterTicketsForUser(openRes.value.data.tickets || []).length
+          : 0;
+      const pendingFiltered =
+        pendingRes.status === "fulfilled"
+          ? filterTicketsForUser(pendingRes.value.data.tickets || []).length
+          : 0;
+
+      const openCount =
+        openRes.status === "fulfilled" ? (openRes.value.data.count ?? openFiltered) : 0;
+      const pendingCount =
+        pendingRes.status === "fulfilled" ? (pendingRes.value.data.count ?? pendingFiltered) : 0;
+
+      const openMore =
+        openRes.status === "fulfilled"
+          ? Boolean(openRes.value.data.hasMore ?? (openRes.value.data.tickets?.length || 0) >= 40)
+          : false;
+      const pendingMore =
+        pendingRes.status === "fulfilled"
+          ? Boolean(
+              pendingRes.value.data.hasMore ?? (pendingRes.value.data.tickets?.length || 0) >= 40
+            )
+          : false;
+
+      setTabHasMore({ open: openMore, pending: pendingMore });
+      setTabCounts((prev) => ({
+        ...prev,
+        open:
+          tabRef.current === "open" && ticketsRef.current.length > openCount
+            ? ticketsRef.current.length
+            : openCount,
+        pending:
+          tabRef.current === "pending" && ticketsRef.current.length > pendingCount
+            ? ticketsRef.current.length
+            : pendingCount,
+      }));
+    } catch (err) {
+      console.error("Error fetching tab counts:", err);
+    }
+  }, [isAuth, getQueueIds, filterTicketsForUser]);
+
+  // 2. Fetch Tickets for current tab & filters (page 1)
+  const fetchTickets = useCallback(async () => {
+    if (!isAuth) return;
+
+    const seq = ++fetchSeqRef.current;
+    ticketsCursorRef.current = null;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+
+    // Only display full spinner if list is currently empty to prevent UI epilepsy/flickering
+    if (ticketsRef.current.length === 0) {
+      setLoading(true);
+    }
+
+    try {
+      const qIds = getQueueIds();
+      const currentTab = tabRef.current;
+      const currentShowAll = showAllRef.current;
+
+      const params: Record<string, any> = {
+        status: currentTab === "groups" ? "open" : currentTab,
+        showAll: currentShowAll ? "true" : "false",
+        queueIds: JSON.stringify(qIds),
+      };
+
+      if (currentTab === "groups") {
+        params.groups = "true";
+      }
+
+      const { data } = await api.get<{
+        tickets: Ticket[];
+        count: number | null;
+        hasMore?: boolean;
+      }>("/tickets", { params });
+
+      if (fetchSeqRef.current !== seq) return;
+
+      const rawList = data.tickets || [];
+      const lastRaw = rawList[rawList.length - 1];
+      ticketsCursorRef.current = lastRaw
+        ? { updatedAt: String(lastRaw.updatedAt), id: lastRaw.id }
+        : null;
+
+      const nextHasMore =
+        typeof data.hasMore === "boolean" ? data.hasMore : rawList.length >= 40;
+      hasMoreTicketsRef.current = nextHasMore;
+      setHasMoreTickets(nextHasMore);
+
+      const list = filterTicketsForUser(rawList);
 
       setTickets(list);
       setSelectedTicket((prev) => {
@@ -619,12 +683,105 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...prev,
         [currentTab]: list.length,
       }));
+      if (currentTab === "open" || currentTab === "pending") {
+        setTabHasMore((prev) => ({ ...prev, [currentTab]: nextHasMore }));
+      }
     } catch (err) {
       console.error("Error fetching tickets:", err);
     } finally {
-      setLoading(false);
+      if (fetchSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [isAuth, getQueueIds]);
+  }, [isAuth, getQueueIds, filterTicketsForUser]);
+
+  // 2b. Load older conversations after the last fetched ticket
+  const loadMoreTickets = useCallback(async () => {
+    if (!isAuth || loadingMoreRef.current || !hasMoreTicketsRef.current || !ticketsCursorRef.current) {
+      return;
+    }
+
+    const seq = fetchSeqRef.current;
+    const cursor = ticketsCursorRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+
+    try {
+      const qIds = getQueueIds();
+      const currentTab = tabRef.current;
+      const currentShowAll = showAllRef.current;
+
+      const params: Record<string, any> = {
+        status: currentTab === "groups" ? "open" : currentTab,
+        showAll: currentShowAll ? "true" : "false",
+        queueIds: JSON.stringify(qIds),
+        nextUpdatedAt: cursor.updatedAt,
+        nextTicketId: cursor.id,
+      };
+
+      if (currentTab === "groups") {
+        params.groups = "true";
+      }
+
+      const { data } = await api.get<{
+        tickets: Ticket[];
+        count: number | null;
+        hasMore?: boolean;
+      }>("/tickets", { params });
+
+      if (fetchSeqRef.current !== seq) return;
+
+      const rawList = data.tickets || [];
+      if (rawList.length === 0) {
+        ticketsCursorRef.current = null;
+        hasMoreTicketsRef.current = false;
+        setHasMoreTickets(false);
+        if (currentTab === "open" || currentTab === "pending") {
+          setTabHasMore((prev) => ({ ...prev, [currentTab]: false }));
+        }
+        return;
+      }
+
+      const lastRaw = rawList[rawList.length - 1];
+      ticketsCursorRef.current = {
+        updatedAt: String(lastRaw.updatedAt),
+        id: lastRaw.id,
+      };
+
+      const nextHasMore =
+        typeof data.hasMore === "boolean" ? data.hasMore : rawList.length >= 40;
+      hasMoreTicketsRef.current = nextHasMore;
+      setHasMoreTickets(nextHasMore);
+
+      const filteredBatch = filterTicketsForUser(rawList);
+      const existingIds = new Set(ticketsRef.current.map((t) => t.id));
+      const newUniqueCount = filteredBatch.filter((t) => !existingIds.has(t.id)).length;
+
+      if (newUniqueCount > 0) {
+        const expectedTotal = ticketsRef.current.length + newUniqueCount;
+        setTickets((prev) => {
+          const seen = new Set(prev.map((t) => t.id));
+          const appended = filteredBatch.filter((t) => !seen.has(t.id));
+          return appended.length > 0 ? [...prev, ...appended] : prev;
+        });
+        setTabCounts((prev) => ({
+          ...prev,
+          [currentTab]: Math.max(prev[currentTab] || 0, expectedTotal),
+        }));
+      }
+
+      if (currentTab === "open" || currentTab === "pending") {
+        setTabHasMore((prev) => ({ ...prev, [currentTab]: nextHasMore }));
+      }
+    } catch (err) {
+      console.error("Error loading more tickets:", err);
+    } finally {
+      if (fetchSeqRef.current === seq) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [isAuth, getQueueIds, filterTicketsForUser]);
 
   // 3. Initial Load: runs ONCE when user authenticates
   useEffect(() => {
@@ -1507,11 +1664,14 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       value={{
         tickets,
         loading,
+        loadingMore,
+        hasMoreTickets,
         selectedTicket,
         setSelectedTicket,
         tab,
         setTab,
         tabCounts,
+        tabHasMore,
         searchQuery,
         setSearchQuery,
         searchResults,
@@ -1560,6 +1720,7 @@ export const TicketsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         syncTicketTags,
         openOrCreateTicket,
         fetchTickets,
+        loadMoreTickets,
         refreshAll,
       }}
     >
