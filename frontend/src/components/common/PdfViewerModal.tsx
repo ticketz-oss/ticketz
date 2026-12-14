@@ -5,17 +5,20 @@ import { useEscapeKey } from "./useEscapeKey";
 interface PdfViewerModalProps {
   url: string | null;
   filename?: string;
+  zIndexClassName?: string;
   onClose: () => void;
 }
 
 export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   url,
   filename = "documento.pdf",
+  zIndexClassName = "z-50",
   onClose,
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const isLoading = Boolean(url && loadedUrl !== url);
 
   // Close on Escape key (capture phase stops propagation)
   useEscapeKey(onClose, Boolean(url));
@@ -42,7 +45,10 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      aria-label={filename}
+      className={`fixed inset-0 ${zIndexClassName} bg-black/80 backdrop-blur-xs overscroll-contain flex items-center justify-center p-2 sm:p-4 animate-fadeIn`}
       onClick={onClose}
     >
       <div
@@ -112,9 +118,10 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             </div>
           )}
           <iframe
+            key={url}
             src={viewerSrc}
             title={filename}
-            onLoad={() => setIsLoading(false)}
+            onLoad={() => setLoadedUrl(url)}
             className="w-full h-full border-none"
           />
         </div>

@@ -47,6 +47,7 @@ interface MessageItemProps {
   onScrollToQuoted?: (messageId: string) => void;
   searchHighlight?: string;
   albumMessages?: Message[];
+  readOnly?: boolean;
 }
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
@@ -65,6 +66,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onScrollToQuoted,
   searchHighlight,
   albumMessages,
+  readOnly = false,
 }) => {
   const { openOrCreateTicket, selectedTicket } = useTickets();
   const fromMe = message.fromMe;
@@ -377,6 +379,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   };
 
   const handleContextMenu = (e: React.MouseEvent) => {
+    if (readOnly) return;
     e.preventDefault();
     handleOpenMenu(e.clientY);
   };
@@ -403,27 +406,29 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         }`}
       >
         {/* Subtle WhatsApp-style down-chevron setinha on bubble hover */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (menuOpen) {
-              setMenuOpen(false);
-            } else {
-              handleOpenMenu(e.clientY);
-            }
-          }}
-          className={`absolute top-1 right-1 z-10 p-0.5 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 transition shadow-xs ${
-            isSticker
-              ? "bg-black/40 text-white hover:bg-black/60"
-              : fromMe
-              ? "bg-whatsapp-light-outgoing dark:bg-whatsapp-dark-outgoing"
-              : "bg-whatsapp-light-incoming dark:bg-whatsapp-dark-incoming"
-          }`}
-          title="Opções da mensagem"
-        >
-          <ChevronDown size={14} />
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (menuOpen) {
+                setMenuOpen(false);
+              } else {
+                handleOpenMenu(e.clientY);
+              }
+            }}
+            className={`absolute top-1 right-1 z-10 p-0.5 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 transition shadow-xs ${
+              isSticker
+                ? "bg-black/40 text-white hover:bg-black/60"
+                : fromMe
+                ? "bg-whatsapp-light-outgoing dark:bg-whatsapp-dark-outgoing"
+                : "bg-whatsapp-light-incoming dark:bg-whatsapp-dark-incoming"
+            }`}
+            title="Opções da mensagem"
+          >
+            <ChevronDown size={14} />
+          </button>
+        )}
         {/* Quoted Message preview (click to scroll & highlight) */}
         {message.quotedMsg && (
           <div
@@ -562,7 +567,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                       </div>
                     ) : (
                       <>
-                        {onReply && (
+                        {!readOnly && onReply && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -602,7 +607,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {/* Lightweight Video Lightbox Modal for Album Videos */}
         {previewVideoUrl && (
           <div
-            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-[90] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
             onClick={() => setPreviewVideoUrl(null)}
           >
             <button
@@ -857,13 +862,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           const firstMineOrAny = normalized.find((r) => r.hasMine) || normalized[0];
           return (
             <div
-              onClick={() => firstMineOrAny && onReact?.(message, firstMineOrAny.emoji)}
-              className={`absolute -bottom-2.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white dark:bg-whatsapp-dark-panel border shadow text-[11px] cursor-pointer hover:scale-110 transition select-none z-10 ${
+              onClick={readOnly ? undefined : () => firstMineOrAny && onReact?.(message, firstMineOrAny.emoji)}
+              className={`absolute -bottom-2.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white dark:bg-whatsapp-dark-panel border shadow text-[11px] select-none z-10 ${
+                readOnly ? "" : "cursor-pointer hover:scale-110 transition"
+              } ${
                 normalized.some((r) => r.hasMine)
                   ? "border-whatsapp-green/60"
                   : "border-whatsapp-light-border dark:border-whatsapp-dark-border"
               } ${fromMe ? "right-2" : "left-2"}`}
-              title="Clique para remover ou alternar reação"
+              title={readOnly ? undefined : "Clique para remover ou alternar reação"}
             >
               {normalized.map((r, i) => (
                 <span key={`${r.emoji}-${i}`} className="inline-flex items-center gap-0.5 leading-none">
