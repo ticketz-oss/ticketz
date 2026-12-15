@@ -1,5 +1,9 @@
 import { Op, Transaction, WhereOptions } from "sequelize";
 import AppError from "../../errors/AppError";
+import {
+  getPhoneLookupCandidates,
+  normalizeContactStoragePhone
+} from "../../helpers/NormalizePhone";
 import Contact from "../../models/Contact";
 import ContactCustomField from "../../models/ContactCustomField";
 
@@ -32,36 +36,20 @@ const CreateContactService = async ({
   returnFound = false,
   transaction
 }: Request): Promise<Contact> => {
-  const where: WhereOptions = { number, companyId };
-
-  if (number.startsWith("55") && number.length === 13 && number[4] === "9") {
-    const brEightDigitsNumber = `${number.slice(0, 4)}${number.slice(5)}`;
-    where.number = {
-      [Op.or]: [number, brEightDigitsNumber]
-    };
-  } else if (number.startsWith("55") && number.length === 12) {
-    const brNineDigitsNumber = `${number.slice(0, 4)}9${number.slice(4)}`;
-    where.number = {
-      [Op.or]: [number, brNineDigitsNumber]
-    };
-  }
+  const candidates = getPhoneLookupCandidates(number);
+  const canonicalNumber = normalizeContactStoragePhone(number) || number;
+  const where: WhereOptions = {
+    number:
+      candidates.length > 1 ? { [Op.in]: candidates } : canonicalNumber,
+    companyId
+  };
 
   const numberExists = await Contact.findOne({
     where,
     include: returnFound
-      ? [
-          {
-            association: "tags",
-            include: [
-              {
-                association: "funnelStep",
-                include: ["funnel"]
-              }
-            ]
-          },
-          "extraInfo"
-        ]
+      ? ["tags", "extraInfo", "whatsappLidMap"]
       : undefined,
+    order: [["id", "ASC"]],
     transaction
   });
 
@@ -75,7 +63,7 @@ const CreateContactService = async ({
   const contact = await Contact.create(
     {
       name,
-      number,
+      number: canonicalNumber,
       email,
       extraInfo,
       companyId,

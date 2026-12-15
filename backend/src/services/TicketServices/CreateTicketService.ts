@@ -13,19 +13,50 @@ interface Request {
   userId: number;
   companyId: number;
   queueId?: number;
+  whatsappId?: number;
 }
 
 const CreateTicketService = async ({
   contactId,
   userId,
   queueId,
-  companyId
+  companyId,
+  whatsappId
 }: Request): Promise<Ticket> => {
-  const defaultWhatsapp = await GetDefaultWhatsApp(companyId);
+  let chosenWhatsappId = whatsappId;
+  let chosenQueueId = queueId;
+
+  // 1. If whatsappId was not provided, reuse contact's origin connection from previous tickets
+  if (!chosenWhatsappId) {
+    const lastTicket = await Ticket.findOne({
+      where: { contactId, companyId },
+      order: [["id", "DESC"]]
+    });
+    if (lastTicket) {
+      chosenWhatsappId = lastTicket.whatsappId;
+      if (!chosenQueueId) chosenQueueId = lastTicket.queueId;
+    }
+  }
+
+  if (!chosenWhatsappId) {
+    const defaultWhatsapp = await GetDefaultWhatsApp(companyId);
+    chosenWhatsappId = defaultWhatsapp?.id;
+  }
+
+  // 2. If queueId was not provided, reuse contact's previous queue on this connection
+  if (!chosenQueueId && chosenWhatsappId) {
+    const lastTicketOnLine = await Ticket.findOne({
+      where: { contactId, companyId, whatsappId: chosenWhatsappId },
+      order: [["id", "DESC"]]
+    });
+    if (lastTicketOnLine?.queueId) {
+      chosenQueueId = lastTicketOnLine.queueId;
+    }
+  }
 
   let ticket = await CheckContactOpenTickets(
     contactId,
-    defaultWhatsapp.id,
+    chosenWhatsappId,
     true
   );
 
@@ -42,13 +73,10 @@ const CreateTicketService = async ({
   ];
 
   if (ticket) {
-    if (ticket.status === "open" && ticket.userId === userId) {
-      await ticket.reload({
-        include
-      });
-      return ticket;
-    }
-    throw new AppError("ERR_OTHER_OPEN_TICKET");
+    await ticket.reload({
+      include
+    });
+    return ticket;
   }
 
   const { isGroup } = await ShowContactService(contactId, companyId);
@@ -56,8 +84,8 @@ const CreateTicketService = async ({
   ticket = await Ticket.create({
     contactId,
     companyId,
-    queueId,
-    whatsappId: defaultWhatsapp.id,
+    queueId: chosenQueueId,
+    whatsappId: chosenWhatsappId,
     status: "open",
     isGroup,
     userId

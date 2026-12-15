@@ -45,13 +45,42 @@ import type {
   SignalDataTypeMap
 } from "libzapitu-rf";
 import { BufferJSON, initAuthCreds, proto } from "libzapitu-rf";
+import { Op } from "sequelize";
 import Whatsapp from "../models/Whatsapp";
 import BaileysSession from "../models/BaileysSession";
 import BaileysSessionKey from "../models/BaileysSessionKey";
 import {
   StaleBaileysSessionError,
-  withActiveBaileysSession
+  withActiveBaileysSession,
+  withActiveBaileysSessionRead
 } from "../services/WbotServices/BaileysSessionService";
+
+const AUTH_STATE_DB_CONCURRENCY = 4;
+
+/**
+ * Caps concurrent DB key operations per WhatsApp session so bursts from
+ * Signal/Baileys key syncing do not flood the Sequelize connection pool.
+ */
+function createConcurrencyLimiter(maxConcurrent: number) {
+  let active = 0;
+  const waiters: Array<() => void> = [];
+
+  return async function run<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= maxConcurrent) {
+      await new Promise<void>(resolve => {
+        waiters.push(resolve);
+      });
+    }
+    active += 1;
+    try {
+      return await task();
+    } finally {
+      active -= 1;
+      const next = waiters.shift();
+      if (next) next();
+    }
+  };
+}
 
 const authState = async (
   whatsapp: Whatsapp,
@@ -60,18 +89,22 @@ const authState = async (
 ): Promise<{ state: AuthenticationState; saveState: () => Promise<void> }> => {
   let creds: AuthenticationCreds;
   const whatsappId = whatsapp.id;
+  const dbLimiter = createConcurrencyLimiter(AUTH_STATE_DB_CONCURRENCY);
 
   const saveState = async () => {
-    await withActiveBaileysSession(
-      whatsappId,
-      sessionId,
-      async (_, transaction) => {
-        if (!isCurrent()) throw new StaleBaileysSessionError();
-        await BaileysSession.update(
-          { credentials: JSON.stringify(creds, BufferJSON.replacer) },
-          { where: { id: sessionId, whatsappId }, transaction }
-        );
-      }
+    if (!isCurrent()) throw new StaleBaileysSessionError();
+    await dbLimiter(() =>
+      withActiveBaileysSession(
+        whatsappId,
+        sessionId,
+        async (_, transaction) => {
+          if (!isCurrent()) throw new StaleBaileysSessionError();
+          await BaileysSession.update(
+            { credentials: JSON.stringify(creds, BufferJSON.replacer) },
+            { where: { id: sessionId, whatsappId }, transaction }
+          );
+        }
+      )
     );
   };
 
@@ -101,14 +134,17 @@ const authState = async (
             data[id] = null;
           });
 
-          await withActiveBaileysSession(
-            whatsappId,
-            sessionId,
-            async (_, transaction) => {
+          if (ids.length === 0) {
+            return data;
+          }
+
+          if (!isCurrent()) throw new StaleBaileysSessionError();
+
+          await dbLimiter(() =>
+            withActiveBaileysSessionRead(whatsappId, sessionId, async () => {
               if (!isCurrent()) throw new StaleBaileysSessionError();
               const entries = await BaileysSessionKey.findAll({
-                where: { sessionId, type, key: ids },
-                transaction
+                where: { sessionId, type, key: ids }
               });
               entries.forEach(entry => {
                 let value;
@@ -122,39 +158,67 @@ const authState = async (
                 }
                 data[entry.key] = value;
               });
-            }
+            })
           );
           return data;
         },
         set: async data => {
-          await withActiveBaileysSession(
-            whatsappId,
-            sessionId,
-            async (_, transaction) => {
-              if (!isCurrent()) throw new StaleBaileysSessionError();
-              await Promise.all(
-                Object.entries(data).flatMap(([type, values]) =>
-                  Object.entries(values).map(async ([key, value]) => {
-                    if (value) {
-                      await BaileysSessionKey.upsert(
-                        {
-                          sessionId,
-                          type,
-                          key,
-                          value: JSON.stringify(value, BufferJSON.replacer)
-                        },
-                        { transaction }
-                      );
-                    } else {
-                      await BaileysSessionKey.destroy({
-                        where: { sessionId, type, key },
-                        transaction
-                      });
-                    }
-                  })
-                )
-              );
-            }
+          const upsertRows: Array<{
+            sessionId: string;
+            type: string;
+            key: string;
+            value: string;
+          }> = [];
+          const deleteByType = new Map<string, string[]>();
+
+          Object.entries(data).forEach(([type, values]) => {
+            if (!values) return;
+            Object.entries(values).forEach(([key, value]) => {
+              if (value) {
+                upsertRows.push({
+                  sessionId,
+                  type,
+                  key,
+                  value: JSON.stringify(value, BufferJSON.replacer)
+                });
+              } else {
+                const existing = deleteByType.get(type) || [];
+                existing.push(key);
+                deleteByType.set(type, existing);
+              }
+            });
+          });
+
+          if (upsertRows.length === 0 && deleteByType.size === 0) {
+            return;
+          }
+
+          if (!isCurrent()) throw new StaleBaileysSessionError();
+
+          await dbLimiter(() =>
+            withActiveBaileysSession(
+              whatsappId,
+              sessionId,
+              async (_, transaction) => {
+                if (!isCurrent()) throw new StaleBaileysSessionError();
+                if (upsertRows.length > 0) {
+                  await BaileysSessionKey.bulkCreate(upsertRows, {
+                    updateOnDuplicate: ["value"],
+                    transaction
+                  });
+                }
+                for (const [type, keysToDelete] of deleteByType.entries()) {
+                  await BaileysSessionKey.destroy({
+                    where: {
+                      sessionId,
+                      type,
+                      key: { [Op.in]: keysToDelete }
+                    },
+                    transaction
+                  });
+                }
+              }
+            )
           );
         }
       }

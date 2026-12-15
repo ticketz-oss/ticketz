@@ -19,6 +19,36 @@ export class StaleBaileysSessionError extends Error {
   }
 }
 
+function assertWhatsappSessionRecord(
+  whatsapp: Whatsapp | null,
+  sessionId: string
+): Whatsapp {
+  if (
+    !whatsapp ||
+    whatsapp.channel !== "whatsapp" ||
+    !isCurrentSession(whatsapp.activeBaileysSessionId, sessionId)
+  ) {
+    throw new StaleBaileysSessionError();
+  }
+  return whatsapp;
+}
+
+/**
+ * Validates the active Baileys session without acquiring a row lock or
+ * starting an explicit transaction. Use for read-only key/session lookups.
+ */
+export async function withActiveBaileysSessionRead<T>(
+  whatsappId: number,
+  sessionId: string,
+  work: (whatsapp: Whatsapp) => Promise<T>
+): Promise<T> {
+  const whatsapp = await Whatsapp.findByPk(whatsappId, {
+    attributes: ["id", "channel", "activeBaileysSessionId"]
+  });
+  const activeWhatsapp = assertWhatsappSessionRecord(whatsapp, sessionId);
+  return work(activeWhatsapp);
+}
+
 export async function withActiveBaileysSession<T>(
   whatsappId: number,
   sessionId: string,
@@ -29,14 +59,8 @@ export async function withActiveBaileysSession<T>(
       transaction,
       lock: transaction.LOCK.UPDATE
     });
-    if (
-      !whatsapp ||
-      whatsapp.channel !== "whatsapp" ||
-      !isCurrentSession(whatsapp.activeBaileysSessionId, sessionId)
-    ) {
-      throw new StaleBaileysSessionError();
-    }
-    return work(whatsapp, transaction);
+    const activeWhatsapp = assertWhatsappSessionRecord(whatsapp, sessionId);
+    return work(activeWhatsapp, transaction);
   });
 }
 

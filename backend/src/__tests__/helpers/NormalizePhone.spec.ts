@@ -1,4 +1,8 @@
-import normalizePhone from "../../helpers/NormalizePhone";
+import normalizePhone, {
+  getPhoneLookupCandidates,
+  isBrazilianLocalNumber,
+  normalizeContactStoragePhone
+} from "../../helpers/NormalizePhone";
 
 describe("normalizePhone", () => {
   it("keeps non-Brazilian numbers unchanged for phone and wphone", () => {
@@ -62,5 +66,43 @@ describe("normalizePhone", () => {
       phone: "553123456789",
       wphone: "553123456789"
     });
+  });
+});
+
+describe("Brazilian missing DDI helpers", () => {
+  it("detects 10 and 11-digit Brazilian local numbers without DDI 55", () => {
+    expect(isBrazilianLocalNumber("44998599803")).toBe(true);
+    expect(isBrazilianLocalNumber("(44) 99859-9803")).toBe(true);
+    expect(isBrazilianLocalNumber("044998599803")).toBe(true);
+    expect(isBrazilianLocalNumber("4430124516")).toBe(true);
+  });
+
+  it("does not treat foreign numbers or DDI 55 numbers as missing DDI", () => {
+    expect(isBrazilianLocalNumber("5544998599803")).toBe(false);
+    expect(isBrazilianLocalNumber("+1 (415) 555-2671")).toBe(false);
+    expect(isBrazilianLocalNumber("12134098546")).toBe(false);
+    expect(isBrazilianLocalNumber("595984519935")).toBe(false);
+  });
+
+  it("builds ordered lookup candidates including canonical DDI 55 variants", () => {
+    expect(getPhoneLookupCandidates("44998599803")).toEqual([
+      "5544998599803",
+      "554498599803",
+      "44998599803"
+    ]);
+    expect(getPhoneLookupCandidates("5544998599803")).toEqual([
+      "5544998599803",
+      "554498599803"
+    ]);
+  });
+
+  it("normalizes canonical storage numbers without mutating foreign numbers", () => {
+    expect(normalizeContactStoragePhone("(44) 99859-9803")).toBe(
+      "5544998599803"
+    );
+    expect(normalizeContactStoragePhone("4498599803")).toBe("5544998599803");
+    expect(normalizeContactStoragePhone("+1 (415) 555-2671")).toBe(
+      "14155552671"
+    );
   });
 });

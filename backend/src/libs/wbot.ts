@@ -2,6 +2,7 @@ import * as Sentry from "@sentry/node";
 import makeWASocketSingleProcess, {
   WASocket,
   DisconnectReason,
+  fetchLatestWaWebVersion,
   isJidBroadcast,
   CacheStore,
   WAMessageKey,
@@ -108,6 +109,21 @@ const sessions: Session[] = [];
 
 const retriesQrCodeMap = new Map<string, number>();
 const reconnectTimers = new Map<string, NodeJS.Timeout>();
+const keepaliveWatchdogs = new Map<
+  number,
+  { sessionId?: string; timer: NodeJS.Timeout }
+>();
+
+function clearKeepaliveWatchdog(
+  whatsappId: number,
+  expectedSessionId?: string
+): void {
+  const entry = keepaliveWatchdogs.get(whatsappId);
+  if (!entry) return;
+  if (expectedSessionId && entry.sessionId !== expectedSessionId) return;
+  clearInterval(entry.timer);
+  keepaliveWatchdogs.delete(whatsappId);
+}
 
 export function cancelReconnect(sessionId: string): void {
   const timer = reconnectTimers.get(sessionId);
@@ -154,6 +170,7 @@ export const removeWbot = async (
   if (sessionIndex !== -1) {
     const session = sessions[sessionIndex];
     sessions.splice(sessionIndex, 1);
+    clearKeepaliveWatchdog(whatsappId, session.baileysSessionId);
     session.cancelStart?.();
     session.ev.removeAllListeners("connection.update");
     session.ev.removeAllListeners("creds.update");
@@ -218,14 +235,25 @@ const waVersionMutex = new Mutex();
 const checkWbotDuplicity = new Mutex();
 
 const getProjectWAVersion = async () => {
+  let bestVersion = waVersion;
   try {
     const res = await fetch("https://waversion.ticke.tz");
     const version = await res.json();
-    return version;
+    if (Array.isArray(version)) {
+      bestVersion = getGreaterVersion(bestVersion, version);
+    }
   } catch {
     logger.warn("Failed to get current WA Version from project repository");
   }
-  return waVersion;
+  try {
+    const latest = await fetchLatestWaWebVersion({});
+    if (latest?.isLatest && Array.isArray(latest.version)) {
+      bestVersion = getGreaterVersion(bestVersion, latest.version);
+    }
+  } catch {
+    logger.warn("Failed to fetch latest WA Web version directly");
+  }
+  return bestVersion;
 };
 
 export const initWASocket = async (
@@ -440,8 +468,7 @@ export const initWASocket = async (
             },
             version,
             defaultQueryTimeoutMs: 60000,
-            // retryRequestDelayMs: 250,
-            // keepAliveIntervalMs: 1000 * 60 * 10 * 3,
+            keepAliveIntervalMs: 30000,
             msgRetryCounterCache,
             // syncFullHistory: true,
             generateHighQualityLinkPreview: true,
@@ -470,6 +497,74 @@ export const initWASocket = async (
           wsocket.ws.on("CB:call", async (node: BinaryNode) => {
             logger.trace({ node }, "Received raw call node");
           });
+
+          const wsAny = wsocket.ws as any;
+          if (wsAny && typeof wsAny.on === "function") {
+            const hasStatusListener =
+              typeof wsAny.listenerCount === "function" &&
+              wsAny.listenerCount("CB:status") > 0;
+            if (
+              !hasStatusListener &&
+              typeof (wsocket as any).sendMessageAck === "function"
+            ) {
+              let statusAckChain = Promise.resolve();
+              let statusAckedCount = 0;
+              wsAny.on("CB:status", (node: BinaryNode) => {
+                if (!node?.attrs?.id || !node?.attrs?.from) return;
+                statusAckChain = statusAckChain.then(async () => {
+                  try {
+                    await (wsocket as any).sendMessageAck(node);
+                    statusAckedCount += 1;
+                    if (statusAckedCount === 1 || statusAckedCount % 50 === 0) {
+                      logger.info(
+                        {
+                          id,
+                          name,
+                          statusAckedCount,
+                          offline: node.attrs.offline
+                        },
+                        `Session ${name} acknowledged status stanza(s)`
+                      );
+                    }
+                  } catch (ackErr) {
+                    logger.warn(
+                      {
+                        id,
+                        name,
+                        err: ackErr?.message,
+                        stanzaId: node.attrs.id
+                      },
+                      `Session ${name} failed to ack status stanza`
+                    );
+                  }
+                });
+              });
+            }
+
+            wsAny.on("CB:ib,,offline_preview", (node: BinaryNode) => {
+              logger.info(
+                {
+                  id,
+                  name,
+                  offlinePreview: node?.attrs,
+                  children: Array.isArray(node?.content)
+                    ? node.content.map(c => ({ tag: c?.tag, attrs: c?.attrs }))
+                    : undefined
+                },
+                `Session ${name} offline preview details`
+              );
+            });
+
+            wsAny.on("CB:ib,,offline", (node: BinaryNode) => {
+              const child = Array.isArray(node?.content)
+                ? node.content.find(c => c?.tag === "offline")
+                : undefined;
+              logger.info(
+                { id, name, offlineCount: child?.attrs?.count },
+                `Session ${name} completed offline sync`
+              );
+            });
+          }
 
           wsocket.isRefreshing = isRefresh;
 
@@ -526,6 +621,7 @@ export const initWASocket = async (
                 `Socket ${name} connection update ${connection || ""}`
               );
               if (connection === "close") {
+                clearKeepaliveWatchdog(id, sessionId);
                 const statusCode = (lastDisconnect?.error as Boom)?.output
                   ?.statusCode;
                 if (
@@ -553,6 +649,7 @@ export const initWASocket = async (
                     }
                   );
                 } else {
+                  const delayMs = statusCode === 440 ? 5000 : 2000;
                   await updateSession({ status: "PENDING" });
                   await removeWbot(id, false, sessionId, wsocket);
                   cancelReconnect(sessionId);
@@ -565,7 +662,7 @@ export const initWASocket = async (
                       true,
                       sessionId
                     );
-                  }, 2000);
+                  }, delayMs);
                   reconnectTimers.set(sessionId, timer);
                 }
                 return;
@@ -580,6 +677,81 @@ export const initWASocket = async (
                 });
                 clearQrRetries(sessionId);
                 retriesQrCode = 0;
+                clearKeepaliveWatchdog(id);
+                let consecutiveFailures = 0;
+                let pingInFlight = false;
+                const watchdogTimer = setInterval(async () => {
+                  if (!isCurrent || !wsocket.ws?.isOpen) {
+                    clearKeepaliveWatchdog(id, sessionId);
+                    return;
+                  }
+                  if (pingInFlight) return;
+                  pingInFlight = true;
+                  try {
+                    await wsocket.query(
+                      {
+                        tag: "iq",
+                        attrs: {
+                          to: "s.whatsapp.net",
+                          type: "get",
+                          xmlns: "w:p"
+                        },
+                        content: [{ tag: "ping", attrs: {} }]
+                      },
+                      15000
+                    );
+                    consecutiveFailures = 0;
+                  } catch (pingErr) {
+                    consecutiveFailures += 1;
+                    logger.warn(
+                      {
+                        id,
+                        name,
+                        consecutiveFailures,
+                        err: pingErr?.message
+                      },
+                      "Keepalive ping failed on open session"
+                    );
+                    if (consecutiveFailures >= 2 && isCurrent) {
+                      clearKeepaliveWatchdog(id, sessionId);
+                      logger.error(
+                        { id, name },
+                        "Session zombie detected (2 consecutive keepalive failures); forcing reconnect"
+                      );
+                      try {
+                        wsocket.end(new Error("Keepalive Ping Timeout"));
+                      } catch {
+                        // ignore socket close error
+                      }
+                      setTimeout(async () => {
+                        try {
+                          if (
+                            isCurrent &&
+                            !reconnectTimers.has(sessionId) &&
+                            !getPasskeyToken(id)
+                          ) {
+                            await whatsapp.reload();
+                            await StartWhatsAppSession(
+                              whatsapp,
+                              whatsapp.companyId,
+                              true,
+                              sessionId
+                            );
+                          }
+                        } catch (fallbackErr) {
+                          logger.error(
+                            { id, name, err: fallbackErr?.message },
+                            "Watchdog fallback reconnect failed"
+                          );
+                        }
+                      }, 5000);
+                    }
+                  } finally {
+                    pingInFlight = false;
+                  }
+                }, 45000);
+                watchdogTimer.unref?.();
+                keepaliveWatchdogs.set(id, { sessionId, timer: watchdogTimer });
                 wsocket
                   .fetchAccountReachoutTimelock()
                   .then(timelock => {
@@ -679,8 +851,12 @@ export const initWASocket = async (
                   { remoteJid, presences },
                   "Received contact presence"
                 );
-                if (!presences[remoteJid]?.lastKnownPresence) {
-                  // ignore presence from groups
+                if (remoteJid.endsWith("@g.us")) {
+                  return;
+                }
+                const presenceEntry =
+                  presences[remoteJid] || Object.values(presences || {})[0];
+                if (!presenceEntry?.lastKnownPresence) {
                   return;
                 }
 
@@ -723,7 +899,7 @@ export const initWASocket = async (
                     .to(`queue-${ticket.queueId}-${ticket.status}`)
                     .emit(`company-${whatsapp.companyId}-presence`, {
                       ticketId: ticket.id,
-                      presence: presences[remoteJid].lastKnownPresence
+                      presence: presenceEntry.lastKnownPresence
                     });
                 }
               } catch (error) {
@@ -815,5 +991,33 @@ decoupledDriverServices.registerFunction(
         "Error sending presence update"
       );
     });
+  }
+);
+
+decoupledDriverServices.registerFunction(
+  "presenceSubscribe",
+  async (user, parameters) => {
+    const { ticketId } = parameters;
+    const ticket = await ShowTicketService(ticketId);
+    if (
+      !ticket ||
+      ticket.companyId !== user.companyId ||
+      ticket.isGroup ||
+      ticket.channel !== "whatsapp"
+    ) {
+      return;
+    }
+
+    const wbot = await GetTicketWbot(ticket);
+    if (!wbot || typeof wbot.presenceSubscribe !== "function") {
+      return;
+    }
+
+    const jid = getJidOf(ticket);
+    if (!jid || jid.endsWith("@g.us")) {
+      return;
+    }
+
+    wbot.presenceSubscribe(jid).catch(() => {});
   }
 );

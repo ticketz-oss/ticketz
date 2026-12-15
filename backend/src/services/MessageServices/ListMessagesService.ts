@@ -14,6 +14,7 @@ interface Request {
   nextId?: string;
   queues?: number[];
   minUpdatedAt?: string;
+  aroundMessageId?: string;
 }
 
 interface Response {
@@ -30,7 +31,8 @@ const ListMessagesService = async ({
   user,
   companyId,
   queues = [],
-  minUpdatedAt
+  minUpdatedAt,
+  aroundMessageId
 }: Request): Promise<Response> => {
   const ticket = await ShowTicketService(ticketId, companyId, user.id);
 
@@ -56,15 +58,13 @@ const ListMessagesService = async ({
 
   const limit = 100;
 
-  const options: FindOptions = {
-    where: {
-      ticketId,
-      companyId,
-      mediaType: {
-        [Op.or]: {
-          [Op.ne]: "reactionMessage",
-          [Op.is]: null
-        }
+  const baseWhere: FindOptions["where"] = {
+    ticketId,
+    companyId,
+    mediaType: {
+      [Op.or]: {
+        [Op.ne]: "reactionMessage",
+        [Op.is]: null
       }
     }
   };
@@ -74,13 +74,84 @@ const ListMessagesService = async ({
     (await GetCompanySetting(companyId, "messageVisibility", "message")) ===
       "message"
   ) {
-    options.where["queueId"] = {
+    baseWhere["queueId"] = {
       [Op.or]: {
         [Op.in]: queues,
         [Op.eq]: null
       }
     };
   }
+
+  const include: FindOptions["include"] = [
+    "contact",
+    {
+      model: Message,
+      as: "quotedMsg",
+      include: ["contact"],
+      where: {
+        companyId: ticket.companyId
+      },
+      required: false
+    },
+    {
+      model: Message,
+      as: "replies",
+      where: {
+        ticketId: ticket.id
+      },
+      include: ["contact"],
+      required: false
+    },
+    {
+      model: Queue,
+      as: "queue"
+    }
+  ];
+
+  if (aroundMessageId) {
+    const targetMsg = await Message.findOne({
+      where: {
+        id: aroundMessageId,
+        ticketId,
+        companyId
+      },
+      attributes: ["id", "createdAt"]
+    });
+    if (targetMsg) {
+      const beforeMsgs = await Message.findAll({
+        where: {
+          ...baseWhere,
+          createdAt: { [Op.lte]: targetMsg.createdAt }
+        },
+        limit: 51,
+        include,
+        order: [["createdAt", "DESC"]]
+      });
+      const afterMsgs = await Message.findAll({
+        where: {
+          ...baseWhere,
+          createdAt: { [Op.gt]: targetMsg.createdAt }
+        },
+        limit: 50,
+        include,
+        order: [["createdAt", "ASC"]]
+      });
+      const hasMore = beforeMsgs.length > 50;
+      const trimmedBefore = hasMore ? beforeMsgs.slice(0, 50) : beforeMsgs;
+      const oldestMessage = trimmedBefore[trimmedBefore.length - 1];
+      return {
+        messages: [...trimmedBefore.reverse(), ...afterMsgs],
+        ticket,
+        count: null,
+        hasMore,
+        nextId: hasMore && oldestMessage ? oldestMessage.id : null
+      };
+    }
+  }
+
+  const options: FindOptions = {
+    where: { ...baseWhere }
+  };
 
   if (minUpdatedAt) {
     const parsedMinUpdatedAt = new Date(minUpdatedAt);
@@ -114,31 +185,7 @@ const ListMessagesService = async ({
   const messages = await Message.findAll({
     ...options,
     limit: limit + 1,
-    include: [
-      "contact",
-      {
-        model: Message,
-        as: "quotedMsg",
-        include: ["contact"],
-        where: {
-          companyId: ticket.companyId
-        },
-        required: false
-      },
-      {
-        model: Message,
-        as: "replies",
-        where: {
-          ticketId: ticket.id
-        },
-        include: ["contact"],
-        required: false
-      },
-      {
-        model: Queue,
-        as: "queue"
-      }
-    ],
+    include,
     order: [["createdAt", "DESC"]]
   });
 

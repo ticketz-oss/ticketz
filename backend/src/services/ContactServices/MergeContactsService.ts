@@ -9,7 +9,11 @@ import Schedule from "../../models/Schedule";
 import Ticket from "../../models/Ticket";
 import TicketNote from "../../models/TicketNote";
 import WhatsappLidMap from "../../models/WhatsappLidMap";
-import UpdateTicketService from "../TicketServices/UpdateTicketService";
+import { getIO } from "../../libs/socket";
+import ShowTicketService from "../TicketServices/ShowTicketService";
+import UpdateTicketService, {
+  websocketUpdateTicket
+} from "../TicketServices/UpdateTicketService";
 
 type MergeContactsCallback = (
   winner: Contact,
@@ -205,6 +209,11 @@ const moveWhatsappLidMaps = async (
   }
 };
 
+interface MergeSummary {
+  loserIds: number[];
+  movedTicketIds: number[];
+}
+
 const mergeContactsInTransaction = async (
   contacts: Contact[],
   {
@@ -214,7 +223,8 @@ const mergeContactsInTransaction = async (
     resolveWinner,
     mergeRelatedData
   }: MergeContactsOptions,
-  transaction: Transaction
+  transaction: Transaction,
+  summary: MergeSummary
 ): Promise<Contact> => {
   if (contacts.length === 1) {
     return contacts[0];
@@ -231,10 +241,25 @@ const mergeContactsInTransaction = async (
 
   for (let index = 0; index < losers.length; index += 1) {
     const loser = losers[index];
+    summary.loserIds.push(loser.id);
 
     if (prepareLoser) {
       await prepareLoser(winner, loser, transaction);
     }
+
+    const loserTickets = await Ticket.findAll({
+      where: {
+        contactId: loser.id,
+        companyId
+      },
+      attributes: ["id"],
+      transaction
+    });
+    loserTickets.forEach(ticketRow => {
+      if (!summary.movedTicketIds.includes(ticketRow.id)) {
+        summary.movedTicketIds.push(ticketRow.id);
+      }
+    });
 
     await Message.update(
       { contactId: winner.id },
@@ -337,6 +362,11 @@ const MergeContactsService = async (
       ? await options.resolveWinner(uniqueContacts)
       : getOldestContact(uniqueContacts);
 
+  const summary: MergeSummary = {
+    loserIds: [],
+    movedTicketIds: []
+  };
+
   const mergedWinner = await sequelize.transaction(transaction =>
     mergeContactsInTransaction(
       uniqueContacts,
@@ -344,7 +374,8 @@ const MergeContactsService = async (
         ...options,
         preferredWinner: winner
       },
-      transaction
+      transaction,
+      summary
     )
   );
 
@@ -352,6 +383,41 @@ const MergeContactsService = async (
     mergedWinner.id,
     options.companyId
   );
+
+  if (summary.loserIds.length > 0 || summary.movedTicketIds.length > 0) {
+    try {
+      const io = getIO();
+      summary.loserIds.forEach(loserId => {
+        io.to(`company-${options.companyId}-mainchannel`).emit(
+          `company-${options.companyId}-contact`,
+          {
+            action: "delete",
+            contactId: loserId
+          }
+        );
+      });
+
+      io.to(`company-${options.companyId}-mainchannel`).emit(
+        `company-${options.companyId}-contact`,
+        {
+          action: "update",
+          contact: mergedWinner
+        }
+      );
+
+      for (let index = 0; index < summary.movedTicketIds.length; index += 1) {
+        const refreshedTicket = await ShowTicketService(
+          summary.movedTicketIds[index],
+          options.companyId
+        ).catch(() => null);
+        if (refreshedTicket) {
+          websocketUpdateTicket(refreshedTicket);
+        }
+      }
+    } catch {
+      // Ignore socket errors when running outside server context (e.g. unit tests)
+    }
+  }
 
   return mergedWinner;
 };

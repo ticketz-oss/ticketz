@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import fs from "fs";
+import { Op, Sequelize, WhereOptions } from "sequelize";
 import AppError from "../errors/AppError";
 
 import SetTicketMessagesAsRead from "../helpers/SetTicketMessagesAsRead";
@@ -28,11 +29,13 @@ import { verifyMessage } from "../services/WbotServices/wbotMessageListener";
 import { getJidOf } from "../services/WbotServices/getJidOf";
 import ShowContactService from "../services/ContactServices/ShowContactService";
 import { verifyContact } from "../services/WbotServices/verifyContact";
+import { isBrazilianLocalNumber } from "../helpers/NormalizePhone";
 
 type IndexQuery = {
   nextId?: string;
   markAsRead: string;
   minUpdatedAt?: string;
+  aroundMessageId?: string;
 };
 
 type ForwardData = {
@@ -44,7 +47,8 @@ type ForwardData = {
 
 export const index = async (req: Request, res: Response): Promise<Response> => {
   const { ticketId } = req.params;
-  const { nextId, markAsRead, minUpdatedAt } = req.query as IndexQuery;
+  const { nextId, markAsRead, minUpdatedAt, aroundMessageId } =
+    req.query as IndexQuery;
   const { companyId, profile } = req.user;
   const queues: number[] = [];
 
@@ -70,7 +74,8 @@ export const index = async (req: Request, res: Response): Promise<Response> => {
     user,
     companyId,
     queues,
-    minUpdatedAt
+    minUpdatedAt,
+    aroundMessageId
   });
 
   if (ticket.channel === "whatsapp" && markAsRead === "true") {
@@ -136,28 +141,38 @@ export const store = async (req: Request, res: Response): Promise<Response> => {
   const { companyId } = req.user;
   const userId = Number(req.user.id) || null;
 
-  const ticket = await ShowTicketService(ticketId, companyId);
+  let ticket = await ShowTicketService(ticketId, companyId);
   const { channel } = ticket;
   if (channel === "whatsapp") {
     await SetTicketMessagesAsRead(ticket);
     if (!ticket.isGroup) {
       const contact = await ShowContactService(ticket.contactId, companyId);
-      if (!contact.number.includes("@") && !contact.whatsappLidMap) {
+      if (
+        !contact.number.includes("@") &&
+        (!contact.whatsappLidMap || isBrazilianLocalNumber(contact.number))
+      ) {
         await verifyContact(
           { id: `${contact.number}@s.whatsapp.net`, name: contact.name },
           getWbot(ticket.whatsappId),
           companyId
         );
-        await ticket.reload();
+        ticket = await ShowTicketService(ticketId, companyId);
       }
     }
   }
 
   if (medias) {
     if (channel === "whatsapp") {
+      const isViewOnce =
+        req.body.isViewOnce === "true" || req.body.isViewOnce === true;
       await Promise.all(
-        medias.map(async (media: Express.Multer.File) => {
-          await SendWhatsAppMedia({ media, ticket });
+        medias.map(async (media: Express.Multer.File, index: number) => {
+          await SendWhatsAppMedia({
+            media,
+            ticket,
+            caption: index === 0 && body ? body : undefined,
+            isViewOnce
+          });
           fs.unlinkSync(media.path);
         })
       );
@@ -351,7 +366,7 @@ export const send = async (req: Request, res: Response): Promise<Response> => {
 
     if (medias) {
       await Promise.all(
-        medias.map(async (media: Express.Multer.File) => {
+        medias.map(async (media: Express.Multer.File, index: number) => {
           await req.app.get("queues").messageQueue.add(
             "SendMessage",
             {
@@ -395,6 +410,161 @@ export const send = async (req: Request, res: Response): Promise<Response> => {
         "MessageController.send: Failed to put message on queue"
       );
     }
+    throw new AppError("ERR_INTERNAL", 500);
+  }
+};
+
+export const stickers = async (
+  req: Request,
+  res: Response
+): Promise<Response> => {
+  const { companyId } = req.user;
+  try {
+    const messages = await Message.findAll({
+      include: [
+        {
+          model: Ticket,
+          as: "ticket",
+          where: { companyId },
+          attributes: ["id", "companyId"]
+        }
+      ],
+      where: {
+        [Op.or]: [
+          { mediaType: "sticker" },
+          { mediaUrl: { [Op.like]: "%.webp" } },
+          { dataJson: { [Op.like]: "%stickerMessage%" } }
+        ]
+      },
+      attributes: ["id", "mediaUrl", "mediaType", "fromMe", "createdAt"],
+      order: [["createdAt", "DESC"]],
+      limit: 500
+    });
+
+    const countMap: Record<string, number> = {};
+    const allList: string[] = [];
+    const receivedList: string[] = [];
+
+    for (const m of messages) {
+      const url = m.mediaUrl;
+      if (!url) continue;
+      countMap[url] = (countMap[url] || 0) + (m.fromMe ? 2 : 1);
+      if (!allList.includes(url)) {
+        allList.push(url);
+      }
+      if (!m.fromMe && !receivedList.includes(url)) {
+        receivedList.push(url);
+      }
+    }
+
+    const mostUsed = [...allList].sort(
+      (a, b) => (countMap[b] || 0) - (countMap[a] || 0)
+    );
+
+    return res.json({
+      stickers: allList,
+      received: receivedList,
+      mostUsed: mostUsed.slice(0, 30)
+    });
+  } catch (err) {
+    logger.error({ err }, "MessageController.stickers error");
+    throw new AppError("ERR_INTERNAL", 500);
+  }
+};
+
+export const search = async (
+  req: Request,
+  res: Response
+): Promise<Response> => {
+  const { companyId, profile } = req.user;
+  const { q, searchParam, ticketId, contactId, whatsappId, limit } =
+    req.query;
+  const queryStr = String(q || searchParam || "").trim();
+  if (!queryStr) {
+    return res.json({ messages: [], count: 0 });
+  }
+
+  const normalizedQuery = queryStr.toLowerCase();
+  const maxLimit = Math.min(Number(limit) || (ticketId ? 100 : 40), 150);
+
+  try {
+    const whereMsg: Record<string | symbol, unknown> = {
+      companyId,
+      mediaType: {
+        [Op.or]: [{ [Op.ne]: "reactionMessage" }, { [Op.is]: null }]
+      },
+      body: Sequelize.where(
+        Sequelize.fn("UNACCENT", Sequelize.fn("LOWER", Sequelize.col("Message.body"))),
+        {
+          [Op.like]: Sequelize.fn(
+            "concat",
+            "%",
+            Sequelize.fn("UNACCENT", normalizedQuery),
+            "%"
+          )
+        }
+      )
+    };
+
+    const ticketWhere: WhereOptions<Ticket> = { companyId };
+    if (contactId && whatsappId) {
+      const relatedTickets = await Ticket.findAll({
+        where: {
+          companyId,
+          contactId: Number(contactId),
+          whatsappId: Number(whatsappId)
+        },
+        attributes: ["id"]
+      });
+      const ids = relatedTickets.map(t => t.id);
+      if (ticketId && !ids.includes(Number(ticketId))) {
+        ids.push(Number(ticketId));
+      }
+      if (ids.length === 0) {
+        return res.json({ messages: [], count: 0 });
+      }
+      whereMsg.ticketId = { [Op.in]: ids };
+    } else if (ticketId) {
+      whereMsg.ticketId = Number(ticketId);
+    } else if (profile !== "admin") {
+      const user = await User.findByPk(req.user.id, {
+        include: [{ model: Queue, as: "queues" }]
+      });
+      const queueIds = (user?.queues || []).map(qu => qu.id);
+      ticketWhere[Op.or] = [
+        { queueId: { [Op.in]: queueIds } },
+        { queueId: { [Op.is]: null } }
+      ];
+    }
+
+    const messages = await Message.findAll({
+      where: whereMsg,
+      include: [
+        "contact",
+        {
+          model: Ticket,
+          as: "ticket",
+          required: true,
+          where: ticketWhere,
+          include: [
+            {
+              model: Contact,
+              as: "contact",
+              attributes: ["id", "name", "number", "profilePicUrl"]
+            },
+            { model: Queue, as: "queue", attributes: ["id", "name", "color"] },
+            { model: Whatsapp, as: "whatsapp", attributes: ["id", "name"] },
+            { model: User, as: "user", attributes: ["id", "name"] }
+          ]
+        }
+      ],
+      order: [["createdAt", "DESC"]],
+      limit: maxLimit
+    });
+
+    return res.json({ messages, count: messages.length });
+  } catch (err) {
+    logger.error({ err }, "MessageController.search error");
     throw new AppError("ERR_INTERNAL", 500);
   }
 };

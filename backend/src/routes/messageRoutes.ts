@@ -19,6 +19,20 @@ messageRoutes.post(
 );
 
 messageRoutes.get(
+  "/messages/search",
+  isAuth,
+  isCompliant,
+  MessageController.search
+);
+
+messageRoutes.get(
+  "/messages/stickers",
+  isAuth,
+  isCompliant,
+  MessageController.stickers
+);
+
+messageRoutes.get(
   "/messages/:ticketId",
   isAuth,
   isCompliant,

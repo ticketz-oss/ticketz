@@ -42,6 +42,13 @@ contactRoutes.get(
   ContactController.show
 );
 
+contactRoutes.get(
+  "/contacts/:contactId(\\d+)/profile-picture",
+  apiTokenAuth,
+  isAuth,
+  ContactController.profilePicture
+);
+
 contactRoutes.post(
   "/contacts/findOrInsert",
   apiTokenAuth,

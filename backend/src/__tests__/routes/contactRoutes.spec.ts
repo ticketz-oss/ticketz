@@ -26,6 +26,8 @@ jest.mock("../../controllers/ImportPhoneContactsController", () => ({
 jest.mock("../../controllers/ContactController", () => ({
   index: (_req: Request, res: Response) => res.sendStatus(204),
   show: (req: Request, res: Response) => res.json({ id: req.params.contactId }),
+  profilePicture: (req: Request, res: Response) =>
+    res.json({ id: req.params.contactId, profileHiresPictureUrl: "https://cdn/hires.jpg" }),
   importCsv: (_req: Request, res: Response) => res.sendStatus(204),
   exportCsv: (_req: Request, res: Response) => res.sendStatus(204),
   findOrInsertContact: (_req: Request, res: Response) => res.sendStatus(204),
@@ -43,4 +45,7 @@ test("removes the list route without affecting contact search or lookup", async 
   await request(app).get("/contacts/list").expect(404);
   await request(app).get("/contacts").expect(204);
   await request(app).get("/contacts/42").expect(200, { id: "42" });
+  await request(app)
+    .get("/contacts/42/profile-picture")
+    .expect(200, { id: "42", profileHiresPictureUrl: "https://cdn/hires.jpg" });
 });

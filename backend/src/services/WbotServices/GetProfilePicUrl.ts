@@ -1,21 +1,32 @@
 import { cacheLayer } from "../../libs/cache";
 import { Session } from "../../libs/wbot";
 
+export interface GetProfilePicOptions {
+  bypassCache?: boolean;
+  timeoutMs?: number;
+}
+
 const GetProfilePicUrl = async (
   number: string,
   type: "preview" | "image",
-  wbot: Session
+  wbot: Session,
+  options: GetProfilePicOptions = {}
 ): Promise<string | void> => {
+  const { bypassCache = false, timeoutMs = 1000 } = options;
   const redisKey = `picurl_${type}:${number}`;
 
-  const profilePicUrl = await cacheLayer.get(redisKey);
-  if (profilePicUrl) {
-    return profilePicUrl;
+  if (!bypassCache) {
+    const cachedUrl = await cacheLayer.get(redisKey);
+    if (cachedUrl) {
+      return cachedUrl;
+    }
   }
 
-  return wbot.profilePictureUrl(`${number}`, type, 1000).then(pic => {
-    cacheLayer.set(redisKey, pic, "EX", 60 * 60 * 24 * 5);
-  });
+  const pic = await wbot.profilePictureUrl(`${number}`, type, timeoutMs);
+  if (pic) {
+    await cacheLayer.set(redisKey, pic, "EX", 60 * 60 * 24 * 5);
+  }
+  return pic;
 };
 
 export default GetProfilePicUrl;

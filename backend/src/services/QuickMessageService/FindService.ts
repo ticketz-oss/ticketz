@@ -24,7 +24,7 @@ const FindService = async ({
   const quickMessagesSetting = await GetCompanySetting(
     companyId,
     "quickMessages",
-    "individual"
+    "company"
   );
 
   if (quickMessagesSetting === "individual") {
