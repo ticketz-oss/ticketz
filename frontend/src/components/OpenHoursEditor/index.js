@@ -10,10 +10,6 @@ import {
   Chip,
   FormControlLabel,
   Checkbox,
-  MenuItem,
-  Select,
-  FormControl,
-  InputLabel,
   Tabs,
   Tab,
   Box
@@ -23,7 +19,9 @@ import {
   Delete as DeleteIcon,
   Event as EventIcon,
   Schedule as ScheduleIcon,
-  Public as PublicIcon
+  Public as PublicIcon,
+  DateRange as DateRangeIcon,
+  Close as CloseIcon
 } from "@material-ui/icons";
 import { format, startOfWeek, addDays } from "date-fns";
 import { enUS, es, id, pt } from "date-fns/locale";
@@ -191,10 +189,11 @@ const OpenHoursEditor = ({ value = {}, onChange }) => {
 
   // Override handlers
   const handleAddOverride = () => {
+    const today = new Date().toISOString().split("T")[0];
     setOverrides([
       ...overrides,
       {
-        date: new Date().toISOString().split("T")[0],
+        date: today,
         closed: false,
         hours: [{ from: "09:00", to: "18:00" }],
         label: ""
@@ -459,16 +458,24 @@ const OpenHoursEditor = ({ value = {}, onChange }) => {
                     </Box>
                   </Grid>
 
-                  <Grid item xs={12} sm={6}>
+                  <Grid item xs={12} sm={3}>
                     <TextField
                       fullWidth
                       type="date"
-                      label={i18n.t("openHours.overrides.date")}
-                      value={override.date}
+                      label={
+                        override.endDate
+                          ? i18n.t("openHours.overrides.startDate")
+                          : i18n.t("openHours.overrides.date")
+                      }
+                      value={
+                        override.endDate
+                          ? override.startDate || ""
+                          : override.date || ""
+                      }
                       onChange={e =>
                         handleUpdateOverride(
                           overrideIndex,
-                          "date",
+                          override.endDate ? "startDate" : "date",
                           e.target.value
                         )
                       }
@@ -476,7 +483,110 @@ const OpenHoursEditor = ({ value = {}, onChange }) => {
                     />
                   </Grid>
 
-                  <Grid item xs={12} sm={6}>
+                  <Grid item xs={12} sm={3}>
+                    {override.endDate ? (
+                      <Box display="flex" alignItems="flex-start" gap={1}>
+                        <TextField
+                          fullWidth
+                          type="date"
+                          label={i18n.t("openHours.overrides.endDate")}
+                          value={override.endDate}
+                          onChange={e =>
+                            handleUpdateOverride(
+                              overrideIndex,
+                              "endDate",
+                              e.target.value
+                            )
+                          }
+                          InputLabelProps={{ shrink: true }}
+                        />
+                        <IconButton
+                          size="small"
+                          onClick={() => {
+                            const newOverrides = [...overrides];
+                            newOverrides[overrideIndex] = {
+                              ...newOverrides[overrideIndex],
+                              date:
+                                newOverrides[overrideIndex].startDate ||
+                                newOverrides[overrideIndex].date,
+                              endDate: undefined,
+                              startDate: undefined
+                            };
+                            setOverrides(newOverrides);
+                          }}
+                          style={{ marginTop: 4 }}
+                        >
+                          <CloseIcon fontSize="small" />
+                        </IconButton>
+                      </Box>
+                    ) : (
+                      <Button
+                        size="small"
+                        startIcon={<DateRangeIcon />}
+                        onClick={() => {
+                          const newOverrides = [...overrides];
+                          const current = newOverrides[overrideIndex];
+                          newOverrides[overrideIndex] = {
+                            ...current,
+                            startDate: current.date || current.startDate,
+                            endDate:
+                              current.date ||
+                              current.startDate ||
+                              new Date().toISOString().split("T")[0],
+                            date: undefined
+                          };
+                          setOverrides(newOverrides);
+                        }}
+                        style={{ marginTop: 8 }}
+                      >
+                        {i18n.t("openHours.overrides.addEndDate")}
+                      </Button>
+                    )}
+                  </Grid>
+
+                  <Grid item xs={12} sm={3}>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={override.repeat === "yearly"}
+                          onChange={e =>
+                            handleUpdateOverride(
+                              overrideIndex,
+                              "repeat",
+                              e.target.checked ? "yearly" : undefined
+                            )
+                          }
+                          color="primary"
+                        />
+                      }
+                      label={i18n.t("openHours.overrides.repeatYearly")}
+                    />
+                  </Grid>
+
+                  <Grid item xs={12} sm={3}>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={override.closed || false}
+                          onChange={e =>
+                            handleUpdateOverride(
+                              overrideIndex,
+                              "closed",
+                              e.target.checked
+                            )
+                          }
+                          color="primary"
+                        />
+                      }
+                      label={
+                        override.endDate
+                          ? i18n.t("openHours.overrides.closedPeriod")
+                          : i18n.t("openHours.overrides.closedDay")
+                      }
+                    />
+                  </Grid>
+
+                  <Grid item xs={12}>
                     <TextField
                       fullWidth
                       label={i18n.t("openHours.overrides.label")}
@@ -494,49 +604,26 @@ const OpenHoursEditor = ({ value = {}, onChange }) => {
                     />
                   </Grid>
 
-                  <Grid item xs={12} sm={6}>
-                    <FormControl fullWidth>
-                      <InputLabel>
-                        {i18n.t("openHours.overrides.repeat")}
-                      </InputLabel>
-                      <Select
-                        value={override.repeat || "none"}
-                        onChange={e =>
-                          handleUpdateOverride(
-                            overrideIndex,
-                            "repeat",
-                            e.target.value === "none"
-                              ? undefined
-                              : e.target.value
-                          )
-                        }
-                      >
-                        <MenuItem value="none">
-                          {i18n.t("openHours.overrides.repeatNone")}
-                        </MenuItem>
-                        <MenuItem value="yearly">
-                          {i18n.t("openHours.overrides.repeatYearly")}
-                        </MenuItem>
-                      </Select>
-                    </FormControl>
-                  </Grid>
-
-                  <Grid item xs={12} sm={6}>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={override.closed || false}
-                          onChange={e =>
-                            handleUpdateOverride(
-                              overrideIndex,
-                              "closed",
-                              e.target.checked
-                            )
-                          }
-                          color="primary"
-                        />
+                  <Grid item xs={12}>
+                    <TextField
+                      fullWidth
+                      multiline
+                      minRows={2}
+                      label={i18n.t("openHours.overrides.outOfHoursMessage")}
+                      placeholder={i18n.t(
+                        "openHours.overrides.outOfHoursMessagePlaceholder"
+                      )}
+                      value={override.message || ""}
+                      onChange={e =>
+                        handleUpdateOverride(
+                          overrideIndex,
+                          "message",
+                          e.target.value
+                        )
                       }
-                      label={i18n.t("openHours.overrides.closedDay")}
+                      helperText={i18n.t(
+                        "openHours.overrides.outOfHoursMessageHelper"
+                      )}
                     />
                   </Grid>
 

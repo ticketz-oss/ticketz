@@ -6,6 +6,7 @@ import Company from "../../models/Company";
 
 export type ScheduleResult = {
   inActivity: boolean;
+  outOfHoursMessage?: string;
 };
 
 const VerifyCurrentSchedule = async (
@@ -26,7 +27,11 @@ const VerifyCurrentSchedule = async (
   }
 
   if (schedule.timezone) {
-    return { inActivity: checkOpenHours(schedule) };
+    const result = checkOpenHours(schedule);
+    return {
+      inActivity: result.isOpen,
+      outOfHoursMessage: result.overrideMessage
+    };
   }
 
   if (queueId === null || queueId === undefined) {

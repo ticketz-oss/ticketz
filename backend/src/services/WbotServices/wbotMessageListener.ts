@@ -1244,6 +1244,7 @@ export const startQueue = async (
     ) {
       outOfHoursCache.set(`ticket-${ticket.id}`, true);
       const outOfHoursMessage =
+        currentSchedule.outOfHoursMessage?.trim() ||
         queue.outOfHoursMessage?.trim() ||
         "Estamos fora do horário de expediente";
       const sentMessage = await wbot.sendMessage(getJidOf(ticket), {
@@ -1959,6 +1960,7 @@ const handleMessage = async (
             if (!avoidResend) {
               outOfHoursCache.set(`ticket-${ticket.id}`, true);
               const outOfHoursMessage =
+                currentSchedule.outOfHoursMessage?.trim() ||
                 whatsapp.outOfHoursMessage.trim() ||
                 _t("We are out of office hours right now", ticket);
               const sentMessage = await wbot.sendMessage(getJidOf(ticket), {
@@ -1995,6 +1997,7 @@ const handleMessage = async (
             if (!avoidResend) {
               outOfHoursCache.set(`ticket-${ticket.id}`, true);
               const outOfHoursMessage =
+                currentSchedule.outOfHoursMessage?.trim() ||
                 queue.outOfHoursMessage?.trim() ||
                 _t("We are out of office hours right now", ticket);
               const sentMessage = await wbot.sendMessage(getJidOf(ticket), {

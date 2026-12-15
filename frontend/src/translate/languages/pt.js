@@ -1484,7 +1484,16 @@ const messages = {
           addException: "Adicionar Exceção ou Feriado",
           from: "De",
           to: "Até",
-          until: "até"
+          until: "até",
+          outOfHoursMessage: "Mensagem de Fora de Expediente",
+          outOfHoursMessagePlaceholder:
+            "Mensagem personalizada enviada quando fechado nesta data...",
+          outOfHoursMessageHelper:
+            "Enviada no lugar da mensagem padrão de fora de expediente quando esta exceção se aplica e o serviço está fechado.",
+          startDate: "Data Início",
+          endDate: "Data Fim",
+          addEndDate: "Adicionar Data Fim",
+          closedPeriod: "Fechado durante este período"
         },
         days: {
           mon: "Segunda",

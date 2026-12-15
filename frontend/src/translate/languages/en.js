@@ -1482,7 +1482,16 @@ const messages = {
           addException: "Add Exception or Holiday",
           from: "From",
           to: "To",
-          until: "to"
+          until: "to",
+          outOfHoursMessage: "Out of Hours Message",
+          outOfHoursMessagePlaceholder:
+            "Custom message sent when closed on this date...",
+          outOfHoursMessageHelper:
+            "Sent instead of the default out of hours message when this exception applies and the service is closed.",
+          startDate: "Start Date",
+          endDate: "End Date",
+          addEndDate: "Add End Date",
+          closedPeriod: "Closed during this period"
         },
         days: {
           mon: "Monday",

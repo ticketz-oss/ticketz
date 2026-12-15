@@ -1486,7 +1486,16 @@ const messages = {
           addException: "Añadir Excepción o Feriado",
           from: "Desde",
           to: "Hasta",
-          until: "hasta"
+          until: "hasta",
+          outOfHoursMessage: "Mensaje Fuera de Horario",
+          outOfHoursMessagePlaceholder:
+            "Mensaje personalizado enviado cuando está cerrado en esta fecha...",
+          outOfHoursMessageHelper:
+            "Enviado en lugar del mensaje predeterminado de fuera de horario cuando esta excepción aplica y el servicio está cerrado.",
+          startDate: "Fecha Inicio",
+          endDate: "Fecha Fin",
+          addEndDate: "Añadir Fecha Fin",
+          closedPeriod: "Cerrado durante este período"
         },
         days: {
           mon: "Lunes",
