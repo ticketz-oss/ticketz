@@ -1,3 +1,4 @@
+import { ConnectionError } from "sequelize";
 import {
   cancelReconnect,
   initWASocket,
@@ -63,6 +64,10 @@ export const StartWhatsAppSession = async (
         { whatsappId: whatsapp.id, errorType: err.name },
         "Failed to start WhatsApp session"
       );
+      // Automatic reconnects can retry when PostgreSQL is temporarily unavailable.
+      if (isRefresh && expectedSessionId && err instanceof ConnectionError) {
+        throw err;
+      }
       throw new AppError("ERR_WAPP_SESSION_START_FAILED", 500);
     }
   } finally {

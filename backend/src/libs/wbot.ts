@@ -16,7 +16,7 @@ import { Boom } from "@hapi/boom";
 // import MAIN_LOGGER from "@whiskeysockets/baileys/lib/Utils/logger";
 import NodeCache from "node-cache";
 import { format } from "date-fns";
-import { Op } from "sequelize";
+import { ConnectionError, Op } from "sequelize";
 import { Agent } from "https";
 import { Mutex } from "async-mutex";
 import Whatsapp from "../models/Whatsapp";
@@ -113,6 +113,35 @@ export function cancelReconnect(sessionId: string): void {
   const timer = reconnectTimers.get(sessionId);
   if (timer) clearTimeout(timer);
   reconnectTimers.delete(sessionId);
+}
+
+function scheduleReconnect(
+  whatsapp: Whatsapp,
+  sessionId: string,
+  delay = 2000
+): void {
+  if (reconnectTimers.has(sessionId)) return;
+
+  const timer = setTimeout(() => {
+    reconnectTimers.delete(sessionId);
+    if (
+      getPasskeyToken(whatsapp.id) ||
+      sessions.some(session => session.id === whatsapp.id)
+    ) {
+      return;
+    }
+
+    StartWhatsAppSession(whatsapp, whatsapp.companyId, true, sessionId).catch(
+      error => {
+        if (error instanceof ConnectionError) {
+          scheduleReconnect(whatsapp, sessionId, Math.min(delay * 2, 30000));
+        }
+        // StartWhatsAppSession already logs failed starts.
+      }
+    );
+  }, delay);
+  timer.unref();
+  reconnectTimers.set(sessionId, timer);
 }
 
 export function clearQrRetries(sessionId: string): void {
@@ -481,16 +510,22 @@ export const initWASocket = async (
             store.set(msg.key.id, msg.message);
           };
 
+          let socketClosed = false;
           const updateSession = async (values: Partial<Whatsapp>) => {
             await withActiveBaileysSession(
               id,
               sessionId,
               async (current, transaction) => {
-                if (!isCurrent) throw new StaleBaileysSessionError();
+                if (
+                  !isCurrent ||
+                  (socketClosed && values.status !== "PENDING")
+                ) {
+                  throw new StaleBaileysSessionError();
+                }
                 await current.update(values, { transaction });
                 if (
-                  values.status === "CONNECTED" ||
-                  values.status === "qrcode"
+                  !socketClosed &&
+                  (values.status === "CONNECTED" || values.status === "qrcode")
                 ) {
                   wsocket.publiclyAvailable = true;
                 }
@@ -514,18 +549,14 @@ export const initWASocket = async (
             await (async () => {
               const { connection, lastDisconnect, qr, reachoutTimeLock } =
                 update;
-              if (reachoutTimeLock) {
-                await withActiveBaileysSession(id, sessionId, async () => {
-                  if (!isCurrent) throw new StaleBaileysSessionError();
-                  handleReachoutTimelock(reachoutTimeLock, {
-                    reachoutTimeLock
-                  });
-                });
-              }
+              if (!isCurrent || socketClosed) return;
+
               logger.info(
                 `Socket ${name} connection update ${connection || ""}`
               );
               if (connection === "close") {
+                socketClosed = true;
+                wsocket.publiclyAvailable = false;
                 const statusCode = (lastDisconnect?.error as Boom)?.output
                   ?.statusCode;
                 if (
@@ -553,22 +584,27 @@ export const initWASocket = async (
                     }
                   );
                 } else {
-                  await updateSession({ status: "PENDING" });
-                  await removeWbot(id, false, sessionId, wsocket);
-                  cancelReconnect(sessionId);
-                  const timer = setTimeout(() => {
-                    reconnectTimers.delete(sessionId);
-                    if (getPasskeyToken(id)) return;
-                    StartWhatsAppSession(
-                      whatsapp,
-                      whatsapp.companyId,
-                      true,
-                      sessionId
+                  try {
+                    await updateSession({ status: "PENDING" });
+                  } catch (error) {
+                    if (error instanceof StaleBaileysSessionError) return;
+                    handleSocketError(error);
+                  } finally {
+                    await removeWbot(id, false, sessionId, wsocket).catch(
+                      handleSocketError
                     );
-                  }, 2000);
-                  reconnectTimers.set(sessionId, timer);
+                  }
+                  scheduleReconnect(whatsapp, sessionId);
                 }
                 return;
+              }
+              if (reachoutTimeLock) {
+                await withActiveBaileysSession(id, sessionId, async () => {
+                  if (!isCurrent) throw new StaleBaileysSessionError();
+                  handleReachoutTimelock(reachoutTimeLock, {
+                    reachoutTimeLock
+                  });
+                });
               }
               if (connection === "open") {
                 wsocket.myLid = jidNormalizedUser(wsocket.user?.lid);
