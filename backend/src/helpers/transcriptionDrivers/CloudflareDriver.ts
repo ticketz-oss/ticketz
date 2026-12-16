@@ -21,9 +21,9 @@ export class CloudflareDriver implements TranscriptionDriver {
     } else {
       // ReadStream - convert to buffer
       audioBuffer = await new Promise<Buffer>((resolve, reject) => {
-        const chunks: Buffer[] = [];
+        const chunks: Uint8Array[] = [];
         (audio as ReadStream)
-          .on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+          .on("data", (chunk: Uint8Array) => chunks.push(chunk))
           .on("end", () => resolve(Buffer.concat(chunks)))
           .on("error", reject);
       });
