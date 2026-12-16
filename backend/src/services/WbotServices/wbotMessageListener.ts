@@ -64,6 +64,7 @@ import { getPublicPath } from "../../helpers/GetPublicPath";
 import { Session } from "../../libs/wbot";
 import { checkCompanyCompliant } from "../../helpers/CheckCompanyCompliant";
 import { transcriber } from "../../helpers/transcriber";
+import { getDriver } from "../../helpers/transcriptionDrivers";
 import { parseToMilliseconds } from "../../helpers/parseToMilliseconds";
 import { randomValue } from "../../helpers/randomValue";
 import { getJidOf } from "./getJidOf";
@@ -729,20 +730,21 @@ export const verifyMediaMessage = async (
       "disabled"
     )) === "enabled"
   ) {
-    const apiKey = await GetCompanySetting(ticket.companyId, "openAiKey", null);
     const provider = await GetCompanySetting(
       ticket.companyId,
       "aiProvider",
       "openai"
     );
+    const driver = getDriver(provider);
+    const options = await driver.getOptions(ticket.companyId);
 
-    if (apiKey) {
+    if (options.apiKey) {
       try {
         const audioTranscription = await transcriber(
           mediaUrl.startsWith("http")
             ? mediaUrl
             : `${getPublicPath()}/${mediaUrl}`,
-          { apiKey, provider },
+          options,
           filename
         );
         if (audioTranscription) {

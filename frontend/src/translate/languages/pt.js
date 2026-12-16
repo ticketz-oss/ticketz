@@ -1179,6 +1179,9 @@ const messages = {
         AIProvider: {
           title: "Serviço de IA"
         },
+        CloudflareAccountId: {
+          title: "ID da Conta Cloudflare"
+        },
         AudioTranscriptions: {
           title: "Transcrição de áudio"
         },

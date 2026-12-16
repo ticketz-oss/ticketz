@@ -1,20 +1,12 @@
-import OpenAI from "openai";
 import { Uploadable } from "openai/uploads";
 import fs, { ReadStream } from "fs";
 import { logger } from "../utils/logger";
 import AppError from "../errors/AppError";
 import { bufferToReadStreamTmp } from "./bufferToReadStreamTmp";
 import { convertAudioToOggOpus } from "./mediaConversion";
+import { getDriver, TranscriberAIOptions } from "./transcriptionDrivers";
 
-export type TranscriberAIOptions = {
-  apiKey: string;
-  provider?: string;
-};
-
-type providerOptions = {
-  baseURL: string;
-  model: string;
-};
+export type { TranscriberAIOptions } from "./transcriptionDrivers";
 
 const supportedFormats = [
   "flac",
@@ -29,17 +21,6 @@ const supportedFormats = [
   "webm"
 ];
 
-const providerConfig: Record<string, providerOptions> = {
-  openai: {
-    baseURL: "https://api.openai.com/v1",
-    model: "gpt-4o-mini-transcribe"
-  },
-  groq: {
-    baseURL: "https://api.groq.com/openai/v1",
-    model: "whisper-large-v3-turbo"
-  }
-};
-
 /**
  * Transcribes audio using OpenAI's Whisper model.
  *
@@ -50,7 +31,7 @@ const providerConfig: Record<string, providerOptions> = {
  */
 export const transcriber = async (
   audioInput: ReadStream | Buffer | string,
-  { apiKey, provider }: TranscriberAIOptions,
+  { apiKey, provider, accountId }: TranscriberAIOptions,
   filename?: string
 ): Promise<string> => {
   if (!audioInput) {
@@ -61,10 +42,9 @@ export const transcriber = async (
     throw new AppError("No OpenAI API key provided");
   }
 
-  const openai = new OpenAI({
-    baseURL: providerConfig[provider]?.baseURL || undefined,
-    apiKey
-  });
+  if (provider === "cloudflare" && !accountId) {
+    throw new AppError("No Cloudflare Account ID provided");
+  }
 
   const extension = filename?.split(".").pop() || "ogg";
 
@@ -83,7 +63,8 @@ export const transcriber = async (
         );
         return null;
       }
-      audio = response;
+      const buffer = Buffer.from(await response.arrayBuffer());
+      audio = bufferToReadStreamTmp(buffer, extension);
     } else {
       audio = fs.createReadStream(audioInput);
     }
@@ -92,14 +73,22 @@ export const transcriber = async (
   }
 
   try {
-    const transcription = await openai.audio.transcriptions.create({
-      file: audio,
-      model: providerConfig[provider]?.model || "whisper-1"
+    const driver = getDriver(provider);
+    return await driver.transcribe(audio, extension, {
+      apiKey,
+      provider,
+      accountId
     });
-
-    return transcription.text;
   } catch (err) {
-    logger.error({ error: err.message }, "Error creating transcription");
+    logger.error(
+      {
+        error: err.message,
+        status: err.status,
+        statusText: err.error?.message || err.cause?.message,
+        provider
+      },
+      "Error creating transcription"
+    );
     return null;
   }
 };
