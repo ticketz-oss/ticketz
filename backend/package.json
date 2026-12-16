@@ -11,9 +11,9 @@
     "dev:server": "ts-node-dev --inspect --respawn --transpile-only --ignore node_modules src/server.ts",
     "db:migrate": "npx sequelize db:migrate",
     "db:seed": "sequelize db:seed:all",
-    "pretest": "NODE_ENV=test sequelize db:migrate && NODE_ENV=test sequelize db:seed:all",
-    "test": "NODE_ENV=test jest",
-    "posttest": "NODE_ENV=test sequelize db:migrate:undo:all",
+    "test": "NODE_ENV=test node --no-inspect ./node_modules/.bin/jest --detectOpenHandles --forceExit",
+    "test:ci": "CI=true NODE_ENV=test node --no-inspect ./node_modules/.bin/jest --runInBand --detectOpenHandles --forceExit",
+    "test:db": "NODE_ENV=test sequelize db:migrate && NODE_ENV=test sequelize db:seed:all && NODE_ENV=test node --no-inspect ./node_modules/.bin/jest && NODE_ENV=test sequelize db:migrate:undo:all",
     "lint": "eslint src/**/*.ts",
     "mark-seeds": "node dist/database/markSeedsAsExecuted.js",
     "generate:i18nkeys": "ts-node src/scripts/extractTranslationKeys.ts"
