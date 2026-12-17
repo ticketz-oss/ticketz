@@ -43,7 +43,7 @@ const useStyles = makeStyles(theme => ({
 function AnnouncementDialog({ announcement, open, handleClose }) {
   const classes = useStyles();
   const getMediaPath = filename => {
-    return `${getBackendURL()}}/public/${filename}`;
+    return `${getBackendURL()}/public/${filename}`;
   };
   return (
     <Dialog
@@ -143,6 +143,7 @@ export default function AnnouncementsPopover() {
   const [invisible, setInvisible] = useState(false);
   const [announcement, setAnnouncement] = useState({});
   const [showAnnouncementDialog, setShowAnnouncementDialog] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const socketManager = useContext(SocketContext);
 
@@ -165,13 +166,8 @@ export default function AnnouncementsPopover() {
     const socket = socketManager.GetSocket(companyId);
 
     const onCompanyAnnouncement = data => {
-      if (data.action === "update" || data.action === "create") {
-        dispatch({ type: "UPDATE_ANNOUNCEMENTS", payload: data.record });
-        setInvisible(false);
-      }
-      if (data.action === "delete") {
-        dispatch({ type: "DELETE_ANNOUNCEMENT", payload: +data.id });
-      }
+      // Re-fetch announcements to get updated unreadCount and list
+      fetchAnnouncements();
     };
 
     socket.on(`company-announcement`, onCompanyAnnouncement);
@@ -183,11 +179,12 @@ export default function AnnouncementsPopover() {
 
   const fetchAnnouncements = async () => {
     try {
-      const { data } = await api.get("/announcements/", {
+      const { data } = await api.get("/announcements/feed", {
         params: { searchParam, pageNumber }
       });
       dispatch({ type: "LOAD_ANNOUNCEMENTS", payload: data.records });
       setHasMore(data.hasMore);
+      setUnreadCount(data.unreadCount || 0);
       setLoading(false);
     } catch (err) {
       toastError(err);
@@ -254,8 +251,9 @@ export default function AnnouncementsPopover() {
       >
         <Badge
           color="secondary"
-          variant="dot"
-          invisible={invisible || announcements.length < 1}
+          badgeContent={unreadCount}
+          variant={unreadCount > 0 ? "standard" : "dot"}
+          invisible={unreadCount === 0}
         >
           <AnnouncementIcon
             style={{ color: theme.palette.primary.contrastText }}

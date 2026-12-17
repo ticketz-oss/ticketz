@@ -734,6 +734,12 @@ const messages = {
           status: "Stato",
           actions: "Azioni"
         },
+        filter: {
+          status: "Stato",
+          all: "Tutti",
+          active: "Attivi",
+          inactive: "Inattivi"
+        },
         dialog: {
           edit: "Modifica Informazione",
           add: "Nuova Informazione",

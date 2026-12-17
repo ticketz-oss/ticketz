@@ -751,6 +751,12 @@ const messages = {
           status: "Status",
           actions: "Aksi"
         },
+        filter: {
+          status: "Status",
+          all: "Semua",
+          active: "Aktif",
+          inactive: "Tidak Aktif"
+        },
         dialog: {
           edit: "Edit Pengumuman",
           add: "Pengumuman Baru",

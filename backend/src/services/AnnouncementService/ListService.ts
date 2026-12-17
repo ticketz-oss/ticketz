@@ -5,6 +5,7 @@ import Announcement from "../../models/Announcement";
 interface Request {
   searchParam?: string;
   pageNumber?: string;
+  status?: string;
 }
 
 interface Response {
@@ -15,11 +16,17 @@ interface Response {
 
 const ListService = async ({
   searchParam = "",
-  pageNumber = "1"
+  pageNumber = "1",
+  status = "true"
 }: Request): Promise<Response> => {
-  let whereCondition: any = {
-    status: true
-  };
+  const validStatusValues = ["all", "true", "false"];
+  const normalizedStatus = validStatusValues.includes(status) ? status : "true";
+
+  let whereCondition: any = {};
+
+  if (normalizedStatus !== "all") {
+    whereCondition.status = normalizedStatus === "true";
+  }
 
   if (!isEmpty(searchParam)) {
     whereCondition = {

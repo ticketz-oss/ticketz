@@ -14,6 +14,9 @@ routes.get("/announcements/list", isAuth, AnnouncementController.findList);
 
 routes.get("/announcements", isAuth, AnnouncementController.index);
 
+// Feed endpoint for popover - accessible to all authenticated users
+routes.get("/announcements/feed", isAuth, AnnouncementController.feed);
+
 routes.get("/announcements/:id", isAuth, AnnouncementController.show);
 
 routes.post("/announcements", isAuth, isSuper, AnnouncementController.store);

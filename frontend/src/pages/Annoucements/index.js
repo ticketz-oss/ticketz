@@ -99,6 +99,7 @@ const Announcements = () => {
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [searchParam, setSearchParam] = useState("");
+  const [statusFilter, setStatusFilter] = useState("true");
   const [announcements, dispatch] = useReducer(reducer, []);
 
   const socketManager = useContext(SocketContext);
@@ -106,7 +107,7 @@ const Announcements = () => {
   useEffect(() => {
     dispatch({ type: "RESET" });
     setPageNumber(1);
-  }, [searchParam]);
+  }, [searchParam, statusFilter]);
 
   useEffect(() => {
     setLoading(true);
@@ -115,7 +116,7 @@ const Announcements = () => {
     }, 500);
     return () => clearTimeout(delayDebounceFn);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParam, pageNumber]);
+  }, [searchParam, pageNumber, statusFilter]);
 
   useEffect(() => {
     const companyId = localStorage.getItem("companyId");
@@ -140,7 +141,7 @@ const Announcements = () => {
   const fetchAnnouncements = async () => {
     try {
       const { data } = await api.get("/announcements/", {
-        params: { searchParam, pageNumber }
+        params: { searchParam, pageNumber, status: statusFilter }
       });
       dispatch({ type: "LOAD_ANNOUNCEMENTS", payload: data.records });
       setHasMore(data.hasMore);
@@ -232,12 +233,12 @@ const Announcements = () => {
       />
       <MainHeader>
         <Grid style={{ width: "99.6%" }} container>
-          <Grid xs={12} sm={8} item>
+          <Grid xs={12} sm={6} item>
             <Title>{i18n.t("announcements.title")}</Title>
           </Grid>
-          <Grid xs={12} sm={4} item>
+          <Grid xs={12} sm={6} item>
             <Grid spacing={2} container>
-              <Grid xs={6} sm={6} item>
+              <Grid xs={12} sm={4} item>
                 <TextField
                   fullWidth
                   placeholder={i18n.t("announcements.searchPlaceholder")}
@@ -253,7 +254,25 @@ const Announcements = () => {
                   }}
                 />
               </Grid>
-              <Grid xs={6} sm={6} item>
+              <Grid xs={12} sm={4} item>
+                <TextField
+                  fullWidth
+                  select
+                  value={statusFilter}
+                  onChange={e => {
+                    setStatusFilter(e.target.value);
+                    setPageNumber(1);
+                  }}
+                  SelectProps={{
+                    native: true
+                  }}
+                >
+                  <option value="all">{i18n.t("announcements.filter.all")}</option>
+                  <option value="true">{i18n.t("announcements.filter.active")}</option>
+                  <option value="false">{i18n.t("announcements.filter.inactive")}</option>
+                </TextField>
+              </Grid>
+              <Grid xs={12} sm={4} item>
                 <Button
                   fullWidth
                   variant="contained"
