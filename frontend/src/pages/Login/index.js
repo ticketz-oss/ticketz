@@ -316,22 +316,19 @@ const useStyles = makeStyles(theme => ({
   },
   versionInfo: {
     position: "absolute",
-    right: theme.spacing(2),
-    bottom: theme.spacing(1.25),
+    left: 0,
+    right: 0,
+    bottom: 0,
     zIndex: 2,
-    fontSize: "12px",
-    fontWeight: "bold",
-    textAlign: "right",
-    color: theme.palette.type === "light" ? "#0e1726" : "#ffffff",
-    textShadow:
+    padding: theme.spacing(0.75, 1.5),
+    textAlign: "center",
+    fontSize: "0.75rem",
+    color: theme.palette.type === "light" ? "#142033" : "#fff",
+    background:
       theme.palette.type === "light"
-        ? "1px 0 2px rgba(255,255,255,0.9), -1px 0 2px rgba(255,255,255,0.9), 0 1px 2px rgba(255,255,255,0.9), 0 -1px 2px rgba(255,255,255,0.9), 0 2px 6px rgba(0,0,0,0.35)"
-        : "1px 0 2px rgba(0,0,0,0.9), -1px 0 2px rgba(0,0,0,0.9), 0 1px 2px rgba(0,0,0,0.9), 0 -1px 2px rgba(0,0,0,0.9), 0 2px 6px rgba(0,0,0,0.65)",
-    [theme.breakpoints.down("xs")]: {
-      right: theme.spacing(1),
-      bottom: theme.spacing(0.75),
-      fontSize: "11px"
-    }
+        ? "rgba(255,255,255,0.5)"
+        : "rgba(6,12,22,0.42)",
+    backdropFilter: "blur(10px)"
   },
   "@keyframes gradientDrift": {
     "0%": {

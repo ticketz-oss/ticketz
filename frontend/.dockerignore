@@ -1,3 +1,10 @@
 node_modules
 public/config.json
 dist
+build
+.git
+.gitignore
+coverage
+npm-debug.log*
+yarn-error.log*
+.DS_Store
