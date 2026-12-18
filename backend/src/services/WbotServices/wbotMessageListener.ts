@@ -28,6 +28,7 @@ import { Sequelize } from "sequelize-typescript";
 import Contact from "../../models/Contact";
 import Ticket from "../../models/Ticket";
 import Message, { MessageErrorPayload } from "../../models/Message";
+import { propagateAckToCampaign } from "../CampaignService/propagateAckToCampaign";
 import OldMessage from "../../models/OldMessage";
 
 import { getIO } from "../../libs/socket";
@@ -2121,35 +2122,48 @@ const handleMsgAck = async (
       ]
     });
 
-    if (
-      !messageToUpdate ||
-      (update.status > 0 && update.status <= messageToUpdate.ack)
-    ) {
+    if (messageToUpdate) {
+      if (update.status > 0 && update.status <= messageToUpdate.ack) {
+        return;
+      }
+
+      let error: MessageErrorPayload;
+
+      if (update.status === WAMessageStatus.ERROR) {
+        logger.error({ id, whatsappId, update }, "Message failed to send.");
+
+        error = {
+          code: `ZAPITU-${update.status}`,
+          message: update.messageStubParameters?.[1]
+            ? update.messageStubParameters[1]
+            : "Message failed to send",
+          rawPayload: update
+        };
+      }
+
+      await messageToUpdate.update({ ack: error ? -1 : update.status, error });
+      io.to(messageToUpdate.ticketId.toString()).emit(
+        `company-${messageToUpdate.companyId}-appMessage`,
+        {
+          action: "update",
+          message: messageToUpdate
+        }
+      );
       return;
     }
 
-    let error: MessageErrorPayload;
-
+    let campaignError: MessageErrorPayload;
     if (update.status === WAMessageStatus.ERROR) {
-      logger.error({ id, whatsappId, update }, "Message failed to send.");
-
-      error = {
+      campaignError = {
         code: `ZAPITU-${update.status}`,
         message: update.messageStubParameters?.[1]
           ? update.messageStubParameters[1]
-          : "Message failed to send",
+          : "Campaign message failed",
         rawPayload: update
       };
     }
 
-    await messageToUpdate.update({ ack: error ? -1 : update.status, error });
-    io.to(messageToUpdate.ticketId.toString()).emit(
-      `company-${messageToUpdate.companyId}-appMessage`,
-      {
-        action: "update",
-        message: messageToUpdate
-      }
-    );
+    await propagateAckToCampaign(id, update.status, campaignError);
   } catch (err) {
     Sentry.captureException(err);
     logger.error(`Error handling message ack. Err: ${err}`);

@@ -23,6 +23,11 @@ import OutOfTicketMessage from "../models/OutOfTicketMessages";
 import { Session } from "../libs/wbot";
 import { getJidOf } from "../services/WbotServices/getJidOf";
 import { clearRepeatableJobsFromQueues } from "./repeatableJobs";
+import { MessageErrorPayload } from "../models/Message";
+import {
+  isShowstopperError,
+  handleShowstopper
+} from "../services/CampaignService/showstopperHandler";
 
 const connection = process.env.REDIS_URI || "";
 export const campaignQueue = new Queue("CampaignQueue", connection);
@@ -237,7 +242,12 @@ function getProcessedMessage(msg: string, variables: any[], contact: any) {
 async function verifyAndFinalizeCampaign(campaign: Campaign) {
   const data = await ShowService(campaign.id);
 
-  if (data.valids === data.delivered) {
+  const total = data.valids;
+  const sent = data.sent;
+  const failed = data.failed;
+  const pending = data.pending;
+
+  if (sent + failed === total && pending === 0) {
     await campaign.update({ status: "FINALIZADA", completedAt: moment() });
   }
 
@@ -364,12 +374,19 @@ async function handleProcessCampaign(job) {
   }
 }
 
+interface SendCampaignMessageResult {
+  success: boolean;
+  message?: any;
+  messageId?: string;
+  error?: MessageErrorPayload;
+}
+
 async function sendCampaignMessage(
   whatsappId: number,
   wbot: Session,
   jid: string,
   content: AnyMessageContent
-) {
+): Promise<SendCampaignMessageResult> {
   try {
     const message = await wbot.sendMessage(jid, content);
     wbot.cacheMessage(message);
@@ -378,10 +395,15 @@ async function sendCampaignMessage(
       dataJson: JSON.stringify(message),
       whatsappId
     });
-    return message;
+    return { success: true, message, messageId: message.key.id };
   } catch (err) {
+    const error: MessageErrorPayload = {
+      code: `ZAPITU-SEND-${err.code || "UNKNOWN"}`,
+      message: err.message,
+      rawPayload: err
+    };
     logger.error({ message: err?.message }, "Error sending campaign message");
-    return null;
+    return { success: false, error };
   }
 }
 
@@ -411,20 +433,56 @@ async function handleDispatchCampaign(job) {
       }
     );
 
+    await campaignShipping.update({ ack: 1 });
+
     const shippingNumber = String(campaignShipping.number);
     const chatId = shippingNumber.endsWith("@lid")
       ? shippingNumber
       : getJidOf(shippingNumber.replace(/\D/g, ""));
 
     if (campaign.confirmation && campaignShipping.confirmation === null) {
-      await sendCampaignMessage(campaign.whatsappId, wbot, chatId, {
-        text: campaignShipping.confirmationMessage
-      });
-      await campaignShipping.update({ confirmationRequestedAt: moment() });
+      const result = await sendCampaignMessage(
+        campaign.whatsappId,
+        wbot,
+        chatId,
+        { text: campaignShipping.confirmationMessage }
+      );
+
+      if (result.success) {
+        await campaignShipping.update({
+          confirmationRequestedAt: moment(),
+          ack: 1,
+          messageId: result.messageId
+        });
+      } else {
+        if (isShowstopperError(result.error)) {
+          await handleShowstopper(campaign, campaignShipping, result.error);
+          return;
+        }
+        await campaignShipping.update({ ack: -1, error: result.error });
+        await verifyAndFinalizeCampaign(campaign);
+        return;
+      }
     } else {
-      await sendCampaignMessage(campaign.whatsappId, wbot, chatId, {
-        text: campaignShipping.message
-      });
+      const result = await sendCampaignMessage(
+        campaign.whatsappId,
+        wbot,
+        chatId,
+        { text: campaignShipping.message }
+      );
+
+      if (!result.success) {
+        if (isShowstopperError(result.error)) {
+          await handleShowstopper(campaign, campaignShipping, result.error);
+          return;
+        }
+        await campaignShipping.update({ ack: -1, error: result.error });
+        await verifyAndFinalizeCampaign(campaign);
+        return;
+      }
+
+      await campaignShipping.update({ ack: 1, messageId: result.messageId });
+
       if (campaign.mediaPath) {
         const filePath = path.resolve("public", campaign.mediaPath);
         const content = await getMessageFileOptions(
@@ -432,10 +490,20 @@ async function handleDispatchCampaign(job) {
           filePath
         );
         if (Object.keys(content).length) {
-          await sendCampaignMessage(campaign.whatsappId, wbot, chatId, content);
+          const mediaResult = await sendCampaignMessage(
+            campaign.whatsappId,
+            wbot,
+            chatId,
+            content
+          );
+          if (!mediaResult.success) {
+            logger.warn(
+              { mediaError: mediaResult.error },
+              "Campaign media send failed"
+            );
+          }
         }
       }
-      await campaignShipping.update({ deliveredAt: moment() });
     }
 
     await verifyAndFinalizeCampaign(campaign);

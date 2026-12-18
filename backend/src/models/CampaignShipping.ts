@@ -4,6 +4,8 @@ import {
   CreatedAt,
   UpdatedAt,
   Model,
+  DataType,
+  Default,
   BeforeCreate,
   BeforeUpdate,
   PrimaryKey,
@@ -14,6 +16,7 @@ import {
 import Campaign from "./Campaign";
 import ContactListItem from "./ContactListItem";
 import normalizePhone from "./NormalizePhone";
+import { MessageErrorPayload } from "./Message";
 
 @Table({ tableName: "CampaignShipping" })
 class CampaignShipping extends Model<CampaignShipping> {
@@ -53,6 +56,16 @@ class CampaignShipping extends Model<CampaignShipping> {
 
   @Column
   deliveredAt: Date;
+
+  @Default(0)
+  @Column
+  ack: number;
+
+  @Column(DataType.JSONB)
+  error: MessageErrorPayload;
+
+  @Column
+  messageId: string;
 
   @CreatedAt
   createdAt: Date;

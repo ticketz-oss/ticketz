@@ -250,6 +250,10 @@ const CampaignDashboard = () => {
           [data.campaign.id]: {
             validContacts: data.valids,
             delivered: data.delivered,
+            read: data.read,
+            sent: data.sent,
+            failed: data.failed,
+            pending: data.pending,
             confirmationRequested: data.confirmationRequested,
             confirmed: data.confirmed
           }
@@ -298,6 +302,10 @@ const CampaignDashboard = () => {
         [campaignId]: {
           validContacts: data.valids,
           delivered: data.delivered,
+          read: data.read,
+          sent: data.sent,
+          failed: data.failed,
+          pending: data.pending,
           confirmationRequested: data.confirmationRequested,
           confirmed: data.confirmed
         }
@@ -311,7 +319,8 @@ const CampaignDashboard = () => {
     campaigns.forEach(campaign => {
       if (
         campaign.status === "EM_ANDAMENTO" ||
-        campaign.status === "FINALIZADA"
+        campaign.status === "FINALIZADA" ||
+        campaign.status === "CANCELADA"
       ) {
         fetchCampaignProgress(campaign.id);
       }
@@ -419,7 +428,10 @@ const CampaignDashboard = () => {
         if (c.status === "PROGRAMADA" || c.status === "EM_ANDAMENTO") {
           return true;
         }
-        if (c.status === "FINALIZADA" && c.completedAt) {
+        if (
+          (c.status === "FINALIZADA" || c.status === "CANCELADA") &&
+          c.completedAt
+        ) {
           const completedDate = new Date(c.completedAt);
           const sevenDaysAgo = new Date();
           sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
@@ -558,6 +570,10 @@ const CampaignDashboard = () => {
                         campaign={campaign}
                         validContacts={progress.validContacts || 0}
                         delivered={progress.delivered || 0}
+                        read={progress.read || 0}
+                        sent={progress.sent || 0}
+                        failed={progress.failed || 0}
+                        pending={progress.pending || 0}
                         confirmationRequested={
                           progress.confirmationRequested || 0
                         }

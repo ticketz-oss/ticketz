@@ -12,6 +12,10 @@ const ShowService = async (
   campaign: Campaign;
   valids: number;
   delivered: number;
+  read: number;
+  sent: number;
+  failed: number;
+  pending: number;
   confirmationRequested: number;
   confirmed: number;
 }> => {
@@ -36,9 +40,35 @@ const ShowService = async (
   const delivered = await CampaignShipping.count({
     where: {
       campaignId: campaign.id,
-      deliveredAt: {
-        [Op.ne]: null
-      }
+      ack: { [Op.gte]: 3 }
+    }
+  });
+
+  const read = await CampaignShipping.count({
+    where: {
+      campaignId: campaign.id,
+      ack: { [Op.gte]: 4 }
+    }
+  });
+
+  const sent = await CampaignShipping.count({
+    where: {
+      campaignId: campaign.id,
+      ack: { [Op.gte]: 1, [Op.ne]: -1 }
+    }
+  });
+
+  const failed = await CampaignShipping.count({
+    where: {
+      campaignId: campaign.id,
+      ack: -1
+    }
+  });
+
+  const pending = await CampaignShipping.count({
+    where: {
+      campaignId: campaign.id,
+      [Op.or]: [{ ack: 0 }, { ack: null }]
     }
   });
 
@@ -60,7 +90,17 @@ const ShowService = async (
     }
   });
 
-  return { campaign, valids, delivered, confirmationRequested, confirmed };
+  return {
+    campaign,
+    valids,
+    delivered,
+    read,
+    sent,
+    failed,
+    pending,
+    confirmationRequested,
+    confirmed
+  };
 };
 
 export default ShowService;

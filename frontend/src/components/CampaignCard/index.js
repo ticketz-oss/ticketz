@@ -4,7 +4,6 @@ import {
   Card,
   CardContent,
   Typography,
-  LinearProgress,
   Grid,
   Chip,
   IconButton,
@@ -17,13 +16,14 @@ import PauseCircleOutlineIcon from "@material-ui/icons/PauseCircleOutline";
 import PlayCircleOutlineIcon from "@material-ui/icons/PlayCircleOutline";
 import DeleteOutlineIcon from "@material-ui/icons/DeleteOutline";
 import GroupIcon from "@material-ui/icons/Group";
-import CheckCircleIcon from "@material-ui/icons/CheckCircle";
 import ScheduleIcon from "@material-ui/icons/Schedule";
 import EventAvailableIcon from "@material-ui/icons/EventAvailable";
 import DoneIcon from "@material-ui/icons/Done";
 import DoneAllIcon from "@material-ui/icons/DoneAll";
 import WhatsAppIcon from "@material-ui/icons/WhatsApp";
 import ListAltIcon from "@material-ui/icons/ListAlt";
+import ErrorOutlineIcon from "@material-ui/icons/ErrorOutline";
+import HourglassEmptyIcon from "@material-ui/icons/HourglassEmpty";
 import { useDate } from "../../hooks/useDate";
 
 const useStyles = makeStyles(theme => ({
@@ -65,10 +65,79 @@ const useStyles = makeStyles(theme => ({
     height: 12,
     borderRadius: 5,
     marginTop: theme.spacing(2),
-    marginBottom: theme.spacing(1)
+    marginBottom: theme.spacing(1),
+    backgroundColor: theme.palette.action.hover,
+    position: "relative",
+    overflow: "hidden"
+  },
+  progressBase: {
+    height: "100%",
+    backgroundColor: "#9e9e9e",
+    borderRadius: 5,
+    transition: "width 0.3s ease"
+  },
+  progressOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    height: "100%",
+    display: "flex",
+    borderRadius: 5,
+    overflow: "hidden"
+  },
+  progressSegmentFailed: {
+    height: "100%",
+    backgroundColor: "#f44336",
+    transition: "width 0.3s ease"
+  },
+  progressSegmentDelivered: {
+    height: "100%",
+    backgroundColor: "rgba(33, 150, 243, 0.5)",
+    transition: "width 0.3s ease"
+  },
+  progressSegmentRead: {
+    height: "100%",
+    backgroundColor: "#2196f3",
+    transition: "width 0.3s ease"
   },
   progressText: {
-    marginBottom: theme.spacing(2)
+    marginBottom: theme.spacing(1)
+  },
+  ackLine: {
+    display: "flex",
+    justifyContent: "space-around",
+    alignItems: "center",
+    padding: theme.spacing(1, 0),
+    marginBottom: theme.spacing(1),
+    borderTop: `1px solid ${theme.palette.divider}`,
+    borderBottom: `1px solid ${theme.palette.divider}`
+  },
+  ackItem: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: 2
+  },
+  ackValue: {
+    fontSize: "0.75rem",
+    fontWeight: 600,
+    lineHeight: 1
+  },
+  ackIconFailed: {
+    color: "#f44336",
+    fontSize: 20
+  },
+  ackIconSent: {
+    color: "#9e9e9e",
+    fontSize: 20
+  },
+  ackIconDelivered: {
+    color: "#9e9e9e",
+    fontSize: 22
+  },
+  ackIconRead: {
+    color: "#2196f3",
+    fontSize: 22
   },
   statsContainer: {
     marginTop: theme.spacing(2)
@@ -118,6 +187,10 @@ const CampaignCard = ({
   campaign,
   validContacts,
   delivered,
+  read,
+  sent,
+  failed,
+  pending,
   confirmationRequested,
   confirmed,
   onView,
@@ -129,7 +202,8 @@ const CampaignCard = ({
   const classes = useStyles();
   const { datetimeToClient } = useDate();
 
-  const percent = validContacts > 0 ? (delivered / validContacts) * 100 : 0;
+  const percent =
+    validContacts > 0 ? ((sent + failed) / validContacts) * 100 : 0;
 
   const formatStatus = status => {
     const statusMap = {
@@ -159,7 +233,9 @@ const CampaignCard = ({
       new Date(campaign.scheduledAt) > new Date(Date.now() + 3600000));
 
   const showProgress =
-    campaign.status === "EM_ANDAMENTO" || campaign.status === "FINALIZADA";
+    campaign.status === "EM_ANDAMENTO" ||
+    campaign.status === "FINALIZADA" ||
+    campaign.status === "CANCELADA";
 
   return (
     <Card className={classes.root} variant="outlined">
@@ -180,19 +256,70 @@ const CampaignCard = ({
 
         {showProgress && (
           <>
-            <LinearProgress
-              variant="determinate"
-              value={percent}
-              className={classes.progress}
-              color={campaign.status === "FINALIZADA" ? "default" : "primary"}
-            />
+            <Box className={classes.progress}>
+              <Box
+                className={classes.progressBase}
+                style={{
+                  width: `${percent}%`
+                }}
+              />
+              <Box
+                className={classes.progressOverlay}
+                style={{ width: `${percent}%` }}
+              >
+                {failed > 0 && (
+                  <Box
+                    className={classes.progressSegmentFailed}
+                    style={{
+                      width: `${(failed / (sent + failed)) * 100}%`
+                    }}
+                  />
+                )}
+                {read > 0 && (
+                  <Box
+                    className={classes.progressSegmentRead}
+                    style={{
+                      width: `${(read / (sent + failed)) * 100}%`
+                    }}
+                  />
+                )}
+                {delivered - read > 0 && (
+                  <Box
+                    className={classes.progressSegmentDelivered}
+                    style={{
+                      width: `${((delivered - read) / (sent + failed)) * 100}%`
+                    }}
+                  />
+                )}
+              </Box>
+            </Box>
             <Typography
               variant="body2"
               color="textSecondary"
               className={classes.progressText}
             >
-              {delivered} de {validContacts} ({percent.toFixed(1)}%)
+              {sent + failed} de {validContacts} ({percent.toFixed(1)}%)
             </Typography>
+            <Box className={classes.ackLine}>
+              <Box className={classes.ackItem}>
+                <ErrorOutlineIcon className={classes.ackIconFailed} />
+                <Typography className={classes.ackValue}>{failed}</Typography>
+              </Box>
+              <Box className={classes.ackItem}>
+                <DoneIcon className={classes.ackIconSent} />
+                <Typography className={classes.ackValue}>{sent}</Typography>
+              </Box>
+              <Box className={classes.ackItem}>
+                <DoneAllIcon className={classes.ackIconDelivered} />
+                <Typography className={classes.ackValue}>
+                  {delivered}
+                </Typography>
+              </Box>
+              <Box className={classes.ackItem}>
+                <DoneAllIcon className={classes.ackIconRead} />
+                <Typography className={classes.ackValue}>{read}</Typography>
+              </Box>
+            </Box>
           </>
         )}
 
@@ -211,12 +338,10 @@ const CampaignCard = ({
               </Box>
             </Grid>
             <Grid item xs={6} className={classes.statItem}>
-              <CheckCircleIcon className={classes.statIcon} />
+              <HourglassEmptyIcon style={{ color: "#9e9e9e", fontSize: 20 }} />
               <Box>
-                <Typography className={classes.statLabel}>Entregues</Typography>
-                <Typography className={classes.statValue}>
-                  {delivered}
-                </Typography>
+                <Typography className={classes.statLabel}>Pendentes</Typography>
+                <Typography className={classes.statValue}>{pending}</Typography>
               </Box>
             </Grid>
             {campaign.confirmation && (
