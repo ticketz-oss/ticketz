@@ -783,6 +783,28 @@ const messages = {
         }
       },
       announcements: {
+        markdown: "Markdown",
+        unreadOnly: "Não lidos",
+        download: "Baixar",
+        priority1: "Alta",
+        priority2: "Média",
+        priority3: "Baixa",
+        admins: "Administradores",
+        users: "Atendentes",
+        header: "Cabeçalho (PNG/JPEG, até 2 MiB)",
+        attachment: "Anexo (PDF, XLSX, PNG ou JPEG, até 10 MiB)",
+        image: "Imagem",
+        label: "Rótulo",
+        url: "URL HTTPS",
+        moveUp: "Mover para cima",
+        addButton: "Adicionar botão",
+        preview: "Pré-visualização",
+        heading: "Título",
+        bold: "Negrito",
+        italic: "Itálico",
+        list: "Lista",
+        quote: "Citação",
+        link: "Link",
         title: "Informativos",
         searchPlaceholder: "Pesquisa",
         buttons: {
@@ -791,7 +813,7 @@ const messages = {
         },
         table: {
           priority: "Prioridade",
-          title: "Title",
+          title: "Título",
           text: "Texto",
           mediaName: "Arquivo",
           status: "Status",
@@ -808,9 +830,14 @@ const messages = {
           add: "Novo Informativo",
           update: "Editar Informativo",
           readonly: "Apenas Visualização",
+          readAt: "Lido em",
           form: {
+            targetAudience: "Público",
+            scheduledAt: "Publicar em (hora local)",
+            expiresAt: "Expira em (hora local)",
+            footer: "Rodapé",
             priority: "Prioridade",
-            title: "Title",
+            title: "Título",
             text: "Texto",
             mediaPath: "Arquivo",
             status: "Status"
@@ -821,6 +848,7 @@ const messages = {
             okadd: "Ok",
             cancel: "Cancelar",
             close: "Fechar",
+            markAsRead: "Marcar como lido",
             attach: "Anexar Arquivo"
           }
         },
@@ -1395,6 +1423,15 @@ const messages = {
           "O backend está iniciando e ainda não está pronto. Tentando novamente automaticamente."
       },
       backendErrors: {
+        ERR_ANNOUNCEMENT_INVALID: "Confira os campos do informativo.",
+        ERR_ANNOUNCEMENT_BUTTONS:
+          "Use até três botões com rótulo e link HTTPS válido.",
+        ERR_ANNOUNCEMENT_CONTENT:
+          "Confira o texto (até 20 KiB). Markdown não aceita HTML, imagens ou links sem HTTPS.",
+        ERR_ANNOUNCEMENT_DATES: "Confira as datas de publicação e expiração.",
+        ERR_ANNOUNCEMENT_FILE:
+          "Verifique o formato, o tamanho e as dimensões do arquivo.",
+        ERR_NO_ANNOUNCEMENT_FOUND: "Informativo indisponível.",
         ERR_INTERNAL: "Erro interno do servidor. Por favor, contate o suporte.",
         ERR_UNAUTHORIZED: "Você não está autorizado a acessar este recurso.",
         ERR_FORBIDDEN: "Você não tem permissão para acessar este recurso.",

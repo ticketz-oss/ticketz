@@ -783,6 +783,28 @@ const messages = {
         }
       },
       announcements: {
+        markdown: "Markdown",
+        unreadOnly: "Solo no leídos",
+        download: "Descargar",
+        priority1: "Alta",
+        priority2: "Media",
+        priority3: "Baja",
+        admins: "Administradores",
+        users: "Agentes",
+        header: "Cabecera (PNG/JPEG, hasta 2 MiB)",
+        attachment: "Adjunto (PDF, XLSX, PNG o JPEG, hasta 10 MiB)",
+        image: "Imagen",
+        label: "Etiqueta",
+        url: "URL HTTPS",
+        moveUp: "Subir",
+        addButton: "Añadir botón",
+        preview: "Vista previa",
+        heading: "Título",
+        bold: "Negrita",
+        italic: "Cursiva",
+        list: "Lista",
+        quote: "Cita",
+        link: "Enlace",
         title: "Anuncios",
         searchPlaceholder: "Buscar",
         buttons: {
@@ -808,7 +830,12 @@ const messages = {
           add: "Nuevo Anuncio",
           update: "Editar Anuncio",
           readonly: "Solo Lectura",
+          readAt: "Leído en",
           form: {
+            targetAudience: "Público",
+            scheduledAt: "Publicar (hora local)",
+            expiresAt: "Caduca (hora local)",
+            footer: "Pie",
             priority: "Prioridad",
             title: "Título",
             text: "Texto",
@@ -821,6 +848,7 @@ const messages = {
             okadd: "Ok",
             cancel: "Cancelar",
             close: "Cerrar",
+            markAsRead: "Marcar como leído",
             attach: "Adjuntar Archivo"
           }
         },
@@ -1399,6 +1427,15 @@ const messages = {
           "El backend se está iniciando y aún no está listo. Reintentando automáticamente."
       },
       backendErrors: {
+        ERR_ANNOUNCEMENT_INVALID: "Revise los campos del aviso.",
+        ERR_ANNOUNCEMENT_BUTTONS:
+          "Use hasta tres botones con etiqueta y enlace HTTPS válido.",
+        ERR_ANNOUNCEMENT_CONTENT:
+          "Revise el texto (máximo 20 KiB). Sin HTML, imágenes ni enlaces sin HTTPS en Markdown.",
+        ERR_ANNOUNCEMENT_DATES: "Revise las fechas de publicación y caducidad.",
+        ERR_ANNOUNCEMENT_FILE:
+          "Revise el formato, tamaño y dimensiones del archivo.",
+        ERR_NO_ANNOUNCEMENT_FOUND: "Aviso no disponible.",
         ERR_INTERNAL:
           "Error interno del servidor. Por favor, contacte con soporte.",
         ERR_FORBIDDEN: "No tienes permisos para acceder a este recurso.",

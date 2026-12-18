@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useReducer, useContext } from "react";
+import React, { useState, useCallback, useContext } from "react";
+import { AuthContext } from "../../context/Auth/AuthContext";
+import { Redirect } from "react-router-dom";
 import { toast } from "react-toastify";
 
 import { makeStyles } from "@material-ui/core/styles";
@@ -28,56 +30,8 @@ import AnnouncementModal from "../../components/AnnouncementModal";
 import ConfirmationModal from "../../components/ConfirmationModal";
 import toastError from "../../errors/toastError";
 import { Grid } from "@material-ui/core";
-import { isArray } from "lodash";
-import { SocketContext } from "../../context/Socket/SocketContext";
-
-const reducer = (state, action) => {
-  if (action.type === "LOAD_ANNOUNCEMENTS") {
-    const announcements = action.payload;
-    const newAnnouncements = [];
-
-    if (isArray(announcements)) {
-      announcements.forEach(announcement => {
-        const announcementIndex = state.findIndex(
-          u => u.id === announcement.id
-        );
-        if (announcementIndex !== -1) {
-          state[announcementIndex] = announcement;
-        } else {
-          newAnnouncements.push(announcement);
-        }
-      });
-    }
-
-    return [...state, ...newAnnouncements];
-  }
-
-  if (action.type === "UPDATE_ANNOUNCEMENTS") {
-    const announcement = action.payload;
-    const announcementIndex = state.findIndex(u => u.id === announcement.id);
-
-    if (announcementIndex !== -1) {
-      state[announcementIndex] = announcement;
-      return [...state];
-    } else {
-      return [announcement, ...state];
-    }
-  }
-
-  if (action.type === "DELETE_ANNOUNCEMENT") {
-    const announcementId = action.payload;
-
-    const announcementIndex = state.findIndex(u => u.id === announcementId);
-    if (announcementIndex !== -1) {
-      state.splice(announcementIndex, 1);
-    }
-    return [...state];
-  }
-
-  if (action.type === "RESET") {
-    return [];
-  }
-};
+import Pagination from "@material-ui/lab/Pagination";
+import useAnnouncements from "../../hooks/useAnnouncements";
 
 const useStyles = makeStyles(theme => ({
   mainPaper: {
@@ -91,75 +45,30 @@ const useStyles = makeStyles(theme => ({
 const Announcements = () => {
   const classes = useStyles();
 
-  const [loading, setLoading] = useState(false);
-  const [pageNumber, setPageNumber] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState(null);
   const [deletingAnnouncement, setDeletingAnnouncement] = useState(null);
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [searchParam, setSearchParam] = useState("");
-  const [statusFilter, setStatusFilter] = useState("true");
-  const [announcements, dispatch] = useReducer(reducer, []);
-
-  const socketManager = useContext(SocketContext);
-
-  useEffect(() => {
-    dispatch({ type: "RESET" });
-    setPageNumber(1);
-  }, [searchParam, statusFilter]);
-
-  useEffect(() => {
-    setLoading(true);
-    const delayDebounceFn = setTimeout(() => {
-      fetchAnnouncements();
-    }, 500);
-    return () => clearTimeout(delayDebounceFn);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParam, pageNumber, statusFilter]);
-
-  useEffect(() => {
-    const companyId = localStorage.getItem("companyId");
-    const socket = socketManager.GetSocket(companyId);
-
-    const onAnnouncement = data => {
-      if (data.action === "update" || data.action === "create") {
-        dispatch({ type: "UPDATE_ANNOUNCEMENTS", payload: data.record });
-      }
-      if (data.action === "delete") {
-        dispatch({ type: "DELETE_ANNOUNCEMENT", payload: +data.id });
-      }
-    };
-
-    socket.on(`company-announcement`, onAnnouncement);
-
-    return () => {
-      socket.disconnect();
-    };
-  }, [socketManager]);
-
-  const fetchAnnouncements = async () => {
-    try {
-      const { data } = await api.get("/announcements/", {
-        params: { searchParam, pageNumber, status: statusFilter }
-      });
-      dispatch({ type: "LOAD_ANNOUNCEMENTS", payload: data.records });
-      setHasMore(data.hasMore);
-      setLoading(false);
-    } catch (err) {
-      toastError(err);
-    }
-  };
+  const [statusFilter, setStatusFilter] = useState("all");
+  const {
+    loading,
+    records: announcements,
+    count,
+    page,
+    setPage,
+    refresh
+  } = useAnnouncements({ status: statusFilter, searchParam });
 
   const handleOpenAnnouncementModal = () => {
     setSelectedAnnouncement(null);
     setAnnouncementModalOpen(true);
   };
 
-  const handleCloseAnnouncementModal = () => {
+  const handleCloseAnnouncementModal = useCallback(() => {
     setSelectedAnnouncement(null);
     setAnnouncementModalOpen(false);
-  };
+  }, []);
 
   const handleSearch = event => {
     setSearchParam(event.target.value.toLowerCase());
@@ -178,32 +87,7 @@ const Announcements = () => {
       toastError(err);
     }
     setDeletingAnnouncement(null);
-    setSearchParam("");
-    setPageNumber(1);
-  };
-
-  const loadMore = () => {
-    setPageNumber(prevState => prevState + 1);
-  };
-
-  const handleScroll = e => {
-    if (!hasMore || loading) return;
-    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-    if (scrollHeight - (scrollTop + 100) < clientHeight) {
-      loadMore();
-    }
-  };
-
-  const translatePriority = val => {
-    if (val === 1) {
-      return "Alta";
-    }
-    if (val === 2) {
-      return "Média";
-    }
-    if (val === 3) {
-      return "Baixa";
-    }
+    refresh();
   };
 
   return (
@@ -212,7 +96,7 @@ const Announcements = () => {
         title={
           deletingAnnouncement &&
           `${i18n.t("announcements.confirmationModal.deleteTitle")} ${
-            deletingAnnouncement.name
+            deletingAnnouncement.title
           }?`
         }
         open={confirmModalOpen}
@@ -222,10 +106,7 @@ const Announcements = () => {
         {i18n.t("announcements.confirmationModal.deleteMessage")}
       </ConfirmationModal>
       <AnnouncementModal
-        resetPagination={() => {
-          setPageNumber(1);
-          fetchAnnouncements();
-        }}
+        reload={refresh}
         open={announcementModalOpen}
         onClose={handleCloseAnnouncementModal}
         aria-labelledby="form-dialog-title"
@@ -257,19 +138,25 @@ const Announcements = () => {
               <Grid xs={12} sm={4} item>
                 <TextField
                   fullWidth
+                  label={i18n.t("announcements.filter.status")}
                   select
                   value={statusFilter}
                   onChange={e => {
                     setStatusFilter(e.target.value);
-                    setPageNumber(1);
                   }}
                   SelectProps={{
                     native: true
                   }}
                 >
-                  <option value="all">{i18n.t("announcements.filter.all")}</option>
-                  <option value="true">{i18n.t("announcements.filter.active")}</option>
-                  <option value="false">{i18n.t("announcements.filter.inactive")}</option>
+                  <option value="all">
+                    {i18n.t("announcements.filter.all")}
+                  </option>
+                  <option value="true">
+                    {i18n.t("announcements.filter.active")}
+                  </option>
+                  <option value="false">
+                    {i18n.t("announcements.filter.inactive")}
+                  </option>
                 </TextField>
               </Grid>
               <Grid xs={12} sm={4} item>
@@ -286,11 +173,7 @@ const Announcements = () => {
           </Grid>
         </Grid>
       </MainHeader>
-      <Paper
-        className={classes.mainPaper}
-        variant="outlined"
-        onScroll={handleScroll}
-      >
+      <Paper className={classes.mainPaper} variant="outlined">
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -317,17 +200,24 @@ const Announcements = () => {
                 <TableRow key={announcement.id}>
                   <TableCell align="center">{announcement.title}</TableCell>
                   <TableCell align="center">
-                    {translatePriority(announcement.priority)}
+                    {i18n.t(
+                      `announcements.priority${announcement.priority || 3}`
+                    )}
                   </TableCell>
                   <TableCell align="center">
-                    {announcement.mediaName ?? "Sem anexo"}
+                    {announcement.mediaName ?? "—"}
                   </TableCell>
                   <TableCell align="center">
-                    {announcement.status ? "ativo" : "inativo"}
+                    {i18n.t(
+                      announcement.status
+                        ? "announcements.filter.active"
+                        : "announcements.filter.inactive"
+                    )}
                   </TableCell>
                   <TableCell align="center">
                     <IconButton
                       size="small"
+                      aria-label={i18n.t("announcements.dialog.edit")}
                       onClick={() => handleEditAnnouncement(announcement)}
                     >
                       <EditIcon />
@@ -335,7 +225,10 @@ const Announcements = () => {
 
                     <IconButton
                       size="small"
-                      onClick={e => {
+                      aria-label={i18n.t(
+                        "announcements.confirmationModal.deleteTitle"
+                      )}
+                      onClick={() => {
                         setConfirmModalOpen(true);
                         setDeletingAnnouncement(announcement);
                       }}
@@ -350,8 +243,19 @@ const Announcements = () => {
           </TableBody>
         </Table>
       </Paper>
+      {count > 20 && (
+        <Pagination
+          count={Math.ceil(count / 20)}
+          page={page}
+          onChange={(_, n) => setPage(n)}
+        />
+      )}
     </MainContainer>
   );
 };
 
-export default Announcements;
+export default function AnnouncementsPage() {
+  const { user, loading } = useContext(AuthContext);
+  if (loading) return null;
+  return user?.super ? <Announcements /> : <Redirect to="/" />;
+}
