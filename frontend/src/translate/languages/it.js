@@ -720,6 +720,28 @@ const messages = {
         }
       },
       announcements: {
+        markdown: "Markdown",
+        unreadOnly: "Solo non letti",
+        download: "Scarica",
+        priority1: "Alta",
+        priority2: "Media",
+        priority3: "Bassa",
+        admins: "Amministratori",
+        users: "Operatori",
+        header: "Intestazione (PNG/JPEG, max 2 MiB)",
+        attachment: "Allegato (PDF, XLSX, PNG o JPEG, max 10 MiB)",
+        image: "Immagine",
+        label: "Etichetta",
+        url: "URL HTTPS",
+        moveUp: "Sposta su",
+        addButton: "Aggiungi pulsante",
+        preview: "Anteprima",
+        heading: "Titolo",
+        bold: "Grassetto",
+        italic: "Corsivo",
+        list: "Elenco",
+        quote: "Citazione",
+        link: "Link",
         title: "Informazioni",
         searchPlaceholder: "Cerca",
         buttons: {
@@ -734,12 +756,23 @@ const messages = {
           status: "Stato",
           actions: "Azioni"
         },
+        filter: {
+          status: "Stato",
+          all: "Tutti",
+          active: "Attivi",
+          inactive: "Inattivi"
+        },
         dialog: {
           edit: "Modifica Informazione",
           add: "Nuova Informazione",
           update: "Modifica Informazione",
           readonly: "Solo Visualizzazione",
+          readAt: "Letto il",
           form: {
+            targetAudience: "Destinatari",
+            scheduledAt: "Pubblicazione (ora locale)",
+            expiresAt: "Scadenza (ora locale)",
+            footer: "Piè di pagina",
             priority: "Priorità",
             title: "Titolo",
             text: "Testo",
@@ -752,6 +785,7 @@ const messages = {
             okadd: "Ok",
             cancel: "Annulla",
             close: "Chiudi",
+            markAsRead: "Segna come letto",
             attach: "Allega File"
           }
         },
@@ -1256,6 +1290,15 @@ const messages = {
           "Il backend si sta avviando e non è ancora pronto. Nuovo tentativo automatico."
       },
       backendErrors: {
+        ERR_ANNOUNCEMENT_INVALID: "Verifica i campi dell’annuncio.",
+        ERR_ANNOUNCEMENT_BUTTONS:
+          "Usa fino a tre pulsanti con etichetta e link HTTPS valido.",
+        ERR_ANNOUNCEMENT_CONTENT:
+          "Controlla il testo (max 20 KiB). Niente HTML, immagini o link senza HTTPS in Markdown.",
+        ERR_ANNOUNCEMENT_DATES: "Verifica le date di pubblicazione e scadenza.",
+        ERR_ANNOUNCEMENT_FILE:
+          "Verifica formato, dimensione e risoluzione del file.",
+        ERR_NO_ANNOUNCEMENT_FOUND: "Annuncio non disponibile.",
         ERR_INTERNAL:
           "Errore interno del server. Si prega di contattare il supporto.",
         ERR_NO_OTHER_WHATSAPP: "Deve esserci almeno un WhatsApp predefinito.",

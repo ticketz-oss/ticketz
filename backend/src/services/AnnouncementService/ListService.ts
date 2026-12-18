@@ -1,58 +1,33 @@
-import { Op, fn, col, where } from "sequelize";
-import { isEmpty } from "lodash";
+import { Op, WhereOptions } from "sequelize";
+import AppError from "../../errors/AppError";
 import Announcement from "../../models/Announcement";
+import { Reader, pagination, visibleTo } from "./visibility";
 
-interface Request {
-  searchParam?: string;
-  pageNumber?: string;
-}
-
-interface Response {
-  records: Announcement[];
-  count: number;
-  hasMore: boolean;
-}
-
-const ListService = async ({
-  searchParam = "",
-  pageNumber = "1"
-}: Request): Promise<Response> => {
-  let whereCondition: any = {
-    status: true
-  };
-
-  if (!isEmpty(searchParam)) {
-    whereCondition = {
-      ...whereCondition,
-      [Op.or]: [
-        {
-          title: where(
-            fn("LOWER", col("Announcement.title")),
-            "LIKE",
-            `%${searchParam.toLowerCase().trim()}%`
-          )
-        }
-      ]
-    };
+export default async function ListService(
+  query: { status?: unknown; searchParam?: unknown; pageNumber?: unknown },
+  user: Reader
+) {
+  const { status = "true" } = query;
+  if (status !== "true" && status !== "false" && status !== "all")
+    throw new AppError("ERR_ANNOUNCEMENT_INVALID");
+  if (!user.isSuper && status !== "true")
+    throw new AppError("ERR_UNAUTHORIZED", 403);
+  const { limit, offset, search } = pagination(query);
+  let scope: WhereOptions = visibleTo(user.profile);
+  if (user.isSuper) {
+    scope =
+      status === "all"
+        ? {}
+        : { status: status === "true" ? true : { [Op.or]: [false, null] } };
   }
-
-  const limit = 20;
-  const offset = limit * (+pageNumber - 1);
-
   const { count, rows: records } = await Announcement.findAndCountAll({
-    where: whereCondition,
+    where: { ...scope, ...search },
     limit,
     offset,
-    order: [["createdAt", "DESC"]]
+    order: [
+      ["createdAt", "DESC"],
+      ["id", "DESC"]
+    ]
   });
-
-  const hasMore = count > offset + records.length;
-
-  return {
-    records,
-    count,
-    hasMore
-  };
-};
-
-export default ListService;
+  return { records, count, hasMore: count > offset + records.length };
+}

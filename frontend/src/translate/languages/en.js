@@ -785,6 +785,28 @@ const messages = {
         }
       },
       announcements: {
+        markdown: "Markdown",
+        unreadOnly: "Unread only",
+        download: "Download",
+        priority1: "High",
+        priority2: "Medium",
+        priority3: "Low",
+        admins: "Administrators",
+        users: "Agents",
+        header: "Header (PNG/JPEG, up to 2 MiB)",
+        attachment: "Attachment (PDF, XLSX, PNG or JPEG, up to 10 MiB)",
+        image: "Image",
+        label: "Label",
+        url: "HTTPS URL",
+        moveUp: "Move up",
+        addButton: "Add button",
+        preview: "Preview",
+        heading: "Heading",
+        bold: "Bold",
+        italic: "Italic",
+        list: "List",
+        quote: "Quote",
+        link: "Link",
         title: "Announcements",
         searchPlaceholder: "Search",
         buttons: {
@@ -799,12 +821,23 @@ const messages = {
           status: "Status",
           actions: "Actions"
         },
+        filter: {
+          status: "Status",
+          all: "All",
+          active: "Active",
+          inactive: "Inactive"
+        },
         dialog: {
           edit: "Announcement Edit",
           add: "New Announcement",
           update: "Edit Announcement",
           readonly: "Read-only",
+          readAt: "Read at",
           form: {
+            targetAudience: "Audience",
+            scheduledAt: "Publish at (local time)",
+            expiresAt: "Expires at (local time)",
+            footer: "Footer",
             priority: "Priority",
             title: "Title",
             text: "Text",
@@ -817,6 +850,7 @@ const messages = {
             okadd: "Ok",
             cancel: "Cancel",
             close: "Close",
+            markAsRead: "Mark as read",
             attach: "Attach File"
           }
         },
@@ -1386,6 +1420,14 @@ const messages = {
           "Backend is starting up and not ready yet. Retrying automatically."
       },
       backendErrors: {
+        ERR_ANNOUNCEMENT_INVALID: "Check the announcement fields.",
+        ERR_ANNOUNCEMENT_BUTTONS:
+          "Use up to three labeled buttons with valid HTTPS links.",
+        ERR_ANNOUNCEMENT_CONTENT:
+          "Check the text (20 KiB limit). Markdown cannot contain HTML, images or non-HTTPS links.",
+        ERR_ANNOUNCEMENT_DATES: "Check the publication and expiry dates.",
+        ERR_ANNOUNCEMENT_FILE: "Check the file format, size and dimensions.",
+        ERR_NO_ANNOUNCEMENT_FOUND: "Announcement unavailable.",
         ERR_INTERNAL: "Internal server error. Please contact support.",
         ERR_UNAUTHORIZED: "You are not authorized to perform this action.",
         ERR_FORBIDDEN: "You do not have permission to access this resource.",
