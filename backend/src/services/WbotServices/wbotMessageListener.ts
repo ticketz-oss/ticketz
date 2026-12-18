@@ -1318,7 +1318,15 @@ const verifyQueue = async (
   const { queues, greetingMessage } = whatsapp;
 
   if (queues.length === 1) {
-    await startQueue(wbot, ticket, head(queues), false);
+    const singleQueue = head(queues);
+    if (!singleQueue.greetingMessage?.trim() && greetingMessage?.trim()) {
+      const body = formatBody(`${greetingMessage.trim()}`, ticket);
+      const sentMessage = await wbot.sendMessage(getJidOf(ticket), {
+        text: body
+      });
+      await verifyMessage(sentMessage, ticket, ticket.contact);
+    }
+    await startQueue(wbot, ticket, singleQueue, false);
     return;
   }
 
