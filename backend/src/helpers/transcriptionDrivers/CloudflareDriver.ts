@@ -31,36 +31,43 @@ export class CloudflareDriver implements TranscriptionDriver {
 
     const audioBase64 = audioBuffer.toString("base64");
 
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/openai/whisper-large-v3-turbo`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          audio: audioBase64
-        })
-      }
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      logger.error(
+    try {
+      const response = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/openai/whisper-large-v3-turbo`,
         {
-          status: response.status,
-          statusText: response.statusText,
-          body: errorText,
-          provider: "cloudflare"
-        },
-        "Cloudflare API error"
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            audio: audioBase64
+          })
+        }
       );
-      return null;
-    }
 
-    const result = await response.json();
-    return result.result?.text;
+      if (!response.ok) {
+        const errorText = await response.text();
+        logger.error(
+          {
+            status: response.status,
+            statusText: response.statusText,
+            body: errorText,
+            provider: "cloudflare"
+          },
+          "Cloudflare API error"
+        );
+        return null;
+      }
+
+      const result = await response.json();
+      return result.result?.text;
+    } finally {
+      // Close the stream to trigger temp file cleanup
+      if (typeof audio !== "string" && !Buffer.isBuffer(audio)) {
+        (audio as ReadStream).destroy();
+      }
+    }
   }
 
   async getOptions(companyId: number): Promise<TranscriberAIOptions> {

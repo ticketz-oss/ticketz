@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { Uploadable } from "openai/uploads";
+import { ReadStream } from "fs";
 import { GetCompanySetting } from "../CheckSettings";
 import { TranscriptionDriver, TranscriberAIOptions } from "./types";
 
@@ -31,12 +32,19 @@ export class OpenAIDriver implements TranscriptionDriver {
       apiKey
     });
 
-    const transcription = await openai.audio.transcriptions.create({
-      file: audio,
-      model: providerConfig[provider]?.model || "whisper-1"
-    });
+    try {
+      const transcription = await openai.audio.transcriptions.create({
+        file: audio,
+        model: providerConfig[provider]?.model || "whisper-1"
+      });
 
-    return transcription.text;
+      return transcription.text;
+    } finally {
+      // Close the stream to trigger temp file cleanup
+      if (typeof audio !== "string" && !Buffer.isBuffer(audio)) {
+        (audio as ReadStream).destroy();
+      }
+    }
   }
 
   async getOptions(companyId: number): Promise<TranscriberAIOptions> {
