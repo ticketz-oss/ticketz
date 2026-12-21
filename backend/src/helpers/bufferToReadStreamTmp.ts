@@ -11,19 +11,26 @@ import { makeRandomId } from "./MakeRandomId";
  *
  * @param {Buffer} inputBuffer - The Buffer to convert.
  * @param {string} [extension='bin'] - The file extension for the temporary file.
- * @returns {ReadStream} - The ReadStream of the temporary file.
+ * @returns {Promise<ReadStream>} - A promise that resolves to the ReadStream of the temporary file.
  */
-export function bufferToReadStreamTmp(
+export async function bufferToReadStreamTmp(
   inputBuffer: Buffer,
   extension = "bin"
-): ReadStream {
+): Promise<ReadStream> {
   const tempFilePath = path.join(
     tmpdir(),
     `tmp-${makeRandomId(10)}.${extension}`
   );
-  const writeStream = fs.createWriteStream(tempFilePath);
-  writeStream.write(inputBuffer);
-  writeStream.end();
+
+  // Wait for write to complete before creating read stream
+  await new Promise<void>((resolve, reject) => {
+    const writeStream = fs.createWriteStream(tempFilePath);
+    writeStream.on("error", reject);
+    writeStream.on("finish", resolve);
+    writeStream.write(inputBuffer);
+    writeStream.end();
+  });
+
   const stream = fs.createReadStream(tempFilePath);
   stream.on("close", () => {
     fs.unlink(tempFilePath, err => {
