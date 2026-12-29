@@ -1,36 +1,57 @@
 import { QueryInterface, DataTypes } from "sequelize";
 
+const INDEX_NAME = "idx_campaign_shipping_message_id";
+
+const hasIndex = async (
+  queryInterface: QueryInterface,
+  indexName: string
+): Promise<boolean> => {
+  const indexes = (await queryInterface.showIndex(
+    "CampaignShipping"
+  )) as unknown as Array<{ name?: string }>;
+
+  return indexes.some(index => index.name === indexName);
+};
+
 export default {
-  up: (queryInterface: QueryInterface) => {
-    return Promise.all([
-      queryInterface.addColumn("CampaignShipping", "ack", {
+  up: async (queryInterface: QueryInterface) => {
+    // checks are being done because possible partial
+    // execution of previous version of this file
+    const table = await queryInterface.describeTable("CampaignShipping");
+
+    if (!table.ack) {
+      await queryInterface.addColumn("CampaignShipping", "ack", {
         type: DataTypes.INTEGER,
         allowNull: true,
         defaultValue: 0
-      }),
-      queryInterface.addColumn("CampaignShipping", "error", {
+      });
+    }
+
+    if (!table.error) {
+      await queryInterface.addColumn("CampaignShipping", "error", {
         type: DataTypes.JSONB,
         allowNull: true
-      }),
-      queryInterface.addColumn("CampaignShipping", "messageId", {
+      });
+    }
+
+    if (!table.messageId) {
+      await queryInterface.addColumn("CampaignShipping", "messageId", {
         type: DataTypes.STRING,
         allowNull: true
-      }),
-      queryInterface.addIndex("CampaignShipping", ["messageId"], {
-        name: "idx_campaign_shipping_message_id"
-      })
-    ]);
+      });
+    }
+
+    if (!(await hasIndex(queryInterface, INDEX_NAME))) {
+      await queryInterface.addIndex("CampaignShipping", ["messageId"], {
+        name: INDEX_NAME
+      });
+    }
   },
 
-  down: (queryInterface: QueryInterface) => {
-    return Promise.all([
-      queryInterface.removeIndex(
-        "CampaignShipping",
-        "idx_campaign_shipping_message_id"
-      ),
-      queryInterface.removeColumn("CampaignShipping", "messageId"),
-      queryInterface.removeColumn("CampaignShipping", "error"),
-      queryInterface.removeColumn("CampaignShipping", "ack")
-    ]);
+  down: async (queryInterface: QueryInterface) => {
+    await queryInterface.removeIndex("CampaignShipping", INDEX_NAME);
+    await queryInterface.removeColumn("CampaignShipping", "messageId");
+    await queryInterface.removeColumn("CampaignShipping", "error");
+    await queryInterface.removeColumn("CampaignShipping", "ack");
   }
 };
