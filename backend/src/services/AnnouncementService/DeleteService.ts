@@ -1,16 +1,12 @@
 import Announcement from "../../models/Announcement";
-import AppError from "../../errors/AppError";
+import { cleanup } from "./announcementFiles";
+import ShowService from "./ShowService";
 
-const DeleteService = async (id: string): Promise<void> => {
-  const record = await Announcement.findOne({
-    where: { id }
+export default async function DeleteService(id: number) {
+  const paths = await Announcement.sequelize.transaction(async transaction => {
+    const record = await ShowService(id, null, transaction);
+    await record.destroy({ transaction });
+    return [record.headerImagePath, record.mediaPath];
   });
-
-  if (!record) {
-    throw new AppError("ERR_NO_ANNOUNCEMENT_FOUND", 404);
-  }
-
-  await record.destroy();
-};
-
-export default DeleteService;
+  await cleanup(paths);
+}

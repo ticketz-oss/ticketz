@@ -727,6 +727,28 @@ const messages = {
         }
       },
       announcements: {
+        markdown: "Markdown",
+        unreadOnly: "Nur ungelesene",
+        download: "Herunterladen",
+        priority1: "Hoch",
+        priority2: "Mittel",
+        priority3: "Niedrig",
+        admins: "Administratoren",
+        users: "Mitarbeiter",
+        header: "Kopfzeile (PNG/JPEG, bis 2 MiB)",
+        attachment: "Anhang (PDF, XLSX, PNG oder JPEG, bis 10 MiB)",
+        image: "Bild",
+        label: "Beschriftung",
+        url: "HTTPS-URL",
+        moveUp: "Nach oben",
+        addButton: "Schaltfläche hinzufügen",
+        preview: "Vorschau",
+        heading: "Überschrift",
+        bold: "Fett",
+        italic: "Kursiv",
+        list: "Liste",
+        quote: "Zitat",
+        link: "Link",
         title: "Ankündigungen",
         searchPlaceholder: "Suche",
         buttons: {
@@ -741,12 +763,23 @@ const messages = {
           status: "Status",
           actions: "Aktionen"
         },
+        filter: {
+          status: "Status",
+          all: "Alle",
+          active: "Aktiv",
+          inactive: "Inaktiv"
+        },
         dialog: {
           edit: "Ankündigung bearbeiten",
           add: "Neue Ankündigung",
           update: "Ankündigung aktualisieren",
           readonly: "Nur Lesen",
+          readAt: "Gelesen am",
           form: {
+            targetAudience: "Zielgruppe",
+            scheduledAt: "Veröffentlichung (Ortszeit)",
+            expiresAt: "Ablauf (Ortszeit)",
+            footer: "Fußzeile",
             priority: "Priorität",
             title: "Titel",
             text: "Text",
@@ -759,6 +792,7 @@ const messages = {
             okadd: "Ok",
             cancel: "Abbrechen",
             close: "Schließen",
+            markAsRead: "Als gelesen markieren",
             attach: "Datei anhängen"
           }
         },
@@ -1269,6 +1303,14 @@ const messages = {
           "Das Backend startet noch und ist noch nicht bereit. Automatischer neuer Versuch."
       },
       backendErrors: {
+        ERR_ANNOUNCEMENT_INVALID: "Bitte Felder prüfen.",
+        ERR_ANNOUNCEMENT_BUTTONS:
+          "Bis zu drei beschriftete Schaltflächen mit gültigen HTTPS-Links verwenden.",
+        ERR_ANNOUNCEMENT_CONTENT:
+          "Text prüfen (max. 20 KiB). Kein HTML, keine Bilder oder Links ohne HTTPS in Markdown.",
+        ERR_ANNOUNCEMENT_DATES: "Veröffentlichungs- und Ablaufdatum prüfen.",
+        ERR_ANNOUNCEMENT_FILE: "Dateiformat, Größe und Abmessungen prüfen.",
+        ERR_NO_ANNOUNCEMENT_FOUND: "Mitteilung nicht verfügbar.",
         ERR_INTERNAL:
           "Interner Serverfehler. Bitte kontaktieren Sie den Support.",
         ERR_NO_OTHER_WHATSAPP:

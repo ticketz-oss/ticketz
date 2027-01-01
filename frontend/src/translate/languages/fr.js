@@ -723,6 +723,28 @@ const messages = {
         }
       },
       announcements: {
+        markdown: "Markdown",
+        unreadOnly: "Non lus uniquement",
+        download: "Télécharger",
+        priority1: "Haute",
+        priority2: "Moyenne",
+        priority3: "Basse",
+        admins: "Administrateurs",
+        users: "Agents",
+        header: "En-tête (PNG/JPEG, 2 Mio max.)",
+        attachment: "Pièce jointe (PDF, XLSX, PNG ou JPEG, 10 Mio max.)",
+        image: "Image",
+        label: "Libellé",
+        url: "URL HTTPS",
+        moveUp: "Monter",
+        addButton: "Ajouter un bouton",
+        preview: "Aperçu",
+        heading: "Titre",
+        bold: "Gras",
+        italic: "Italique",
+        list: "Liste",
+        quote: "Citation",
+        link: "Lien",
         title: "Annonces",
         searchPlaceholder: "Recherche",
         buttons: {
@@ -737,12 +759,23 @@ const messages = {
           status: "Statut",
           actions: "Actions"
         },
+        filter: {
+          status: "Statut",
+          all: "Tous",
+          active: "Actifs",
+          inactive: "Inactifs"
+        },
         dialog: {
           edit: "Modifier Annonce",
           add: "Nouvelle Annonce",
           update: "Mettre à jour Annonce",
           readonly: "Lecture seule",
+          readAt: "Lu le",
           form: {
+            targetAudience: "Public",
+            scheduledAt: "Publication (heure locale)",
+            expiresAt: "Expiration (heure locale)",
+            footer: "Pied de page",
             priority: "Priorité",
             title: "Titre",
             text: "Texte",
@@ -755,6 +788,7 @@ const messages = {
             okadd: "Ok",
             cancel: "Annuler",
             close: "Fermer",
+            markAsRead: "Marquer comme lu",
             attach: "Joindre un Fichier"
           }
         },
@@ -1263,6 +1297,16 @@ const messages = {
           "Le backend démarre et n'est pas encore prêt. Nouvelle tentative automatique."
       },
       backendErrors: {
+        ERR_ANNOUNCEMENT_INVALID: "Vérifiez les champs de l’annonce.",
+        ERR_ANNOUNCEMENT_BUTTONS:
+          "Utilisez trois boutons maximum avec un libellé et un lien HTTPS valide.",
+        ERR_ANNOUNCEMENT_CONTENT:
+          "Vérifiez le texte (20 Kio max.). Ni HTML, ni images, ni liens sans HTTPS en Markdown.",
+        ERR_ANNOUNCEMENT_DATES:
+          "Vérifiez les dates de publication et d’expiration.",
+        ERR_ANNOUNCEMENT_FILE:
+          "Vérifiez le format, la taille et les dimensions du fichier.",
+        ERR_NO_ANNOUNCEMENT_FOUND: "Annonce indisponible.",
         ERR_INTERNAL:
           "Erreur interne du serveur. Veuillez contacter le support.",
         ERR_NO_OTHER_WHATSAPP:

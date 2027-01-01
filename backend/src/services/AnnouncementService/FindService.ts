@@ -1,20 +1,14 @@
 import Announcement from "../../models/Announcement";
 import Company from "../../models/Company";
+import { Reader, visibleTo } from "./visibility";
 
-type Params = {
-  companyId: string;
-};
-
-const FindService = async ({ companyId }: Params): Promise<Announcement[]> => {
-  const notes: Announcement[] = await Announcement.findAll({
-    where: {
-      companyId
-    },
+export default async function FindService(companyId: number, user: Reader) {
+  return Announcement.findAll({
+    where: { companyId, ...(user.isSuper ? {} : visibleTo(user.profile)) },
     include: [{ model: Company, as: "company", attributes: ["id", "name"] }],
-    order: [["createdAt", "DESC"]]
+    order: [
+      ["createdAt", "DESC"],
+      ["id", "DESC"]
+    ]
   });
-
-  return notes;
-};
-
-export default FindService;
+}

@@ -737,6 +737,28 @@ const messages = {
         }
       },
       announcements: {
+        markdown: "Markdown",
+        unreadOnly: "Hanya belum dibaca",
+        download: "Unduh",
+        priority1: "Tinggi",
+        priority2: "Sedang",
+        priority3: "Rendah",
+        admins: "Administrator",
+        users: "Agen",
+        header: "Header (PNG/JPEG, maks. 2 MiB)",
+        attachment: "Lampiran (PDF, XLSX, PNG atau JPEG, maks. 10 MiB)",
+        image: "Gambar",
+        label: "Label",
+        url: "URL HTTPS",
+        moveUp: "Geser ke atas",
+        addButton: "Tambah tombol",
+        preview: "Pratinjau",
+        heading: "Judul",
+        bold: "Tebal",
+        italic: "Miring",
+        list: "Daftar",
+        quote: "Kutipan",
+        link: "Tautan",
         title: "Pengumuman",
         searchPlaceholder: "Cari",
         buttons: {
@@ -751,12 +773,23 @@ const messages = {
           status: "Status",
           actions: "Aksi"
         },
+        filter: {
+          status: "Status",
+          all: "Semua",
+          active: "Aktif",
+          inactive: "Tidak Aktif"
+        },
         dialog: {
           edit: "Edit Pengumuman",
           add: "Pengumuman Baru",
           update: "Edit Pengumuman",
           readonly: "Hanya-baca",
+          readAt: "Dibaca pada",
           form: {
+            targetAudience: "Audiens",
+            scheduledAt: "Terbit (waktu lokal)",
+            expiresAt: "Berakhir (waktu lokal)",
+            footer: "Catatan kaki",
             priority: "Prioritas",
             title: "Judul",
             text: "Teks",
@@ -769,6 +802,7 @@ const messages = {
             okadd: "Oke",
             cancel: "Batal",
             close: "Tutup",
+            markAsRead: "Tandai sudah dibaca",
             attach: "Lampirkan File"
           }
         },
@@ -1279,6 +1313,14 @@ const messages = {
           "Backend sedang memulai dan belum siap. Mencoba lagi secara otomatis."
       },
       backendErrors: {
+        ERR_ANNOUNCEMENT_INVALID: "Periksa kolom pengumuman.",
+        ERR_ANNOUNCEMENT_BUTTONS:
+          "Gunakan hingga tiga tombol dengan label dan tautan HTTPS yang valid.",
+        ERR_ANNOUNCEMENT_CONTENT:
+          "Periksa teks (maks. 20 KiB). Markdown tidak menerima HTML, gambar, atau tautan tanpa HTTPS.",
+        ERR_ANNOUNCEMENT_DATES: "Periksa tanggal terbit dan kedaluwarsa.",
+        ERR_ANNOUNCEMENT_FILE: "Periksa format, ukuran, dan dimensi berkas.",
+        ERR_NO_ANNOUNCEMENT_FOUND: "Pengumuman tidak tersedia.",
         ERR_INTERNAL: "Kesalahan internal server. Silakan hubungi dukungan.",
         ERR_FORBIDDEN: "Akses ditolak. Periksa izin Anda.",
         ERR_CHECK_NUMBER: "Nomor ini tidak terdaftar di WhatsApp.",

@@ -31,6 +31,7 @@ import CampaignSetting from "../models/CampaignSetting";
 import BaileysContact from "../models/BaileysContact";
 import CampaignShipping from "../models/CampaignShipping";
 import Announcement from "../models/Announcement";
+import AnnouncementRead from "../models/AnnouncementRead";
 import Chat from "../models/Chat";
 import ChatUser from "../models/ChatUser";
 import ChatMessage from "../models/ChatMessage";
@@ -45,7 +46,7 @@ import OutOfTicketMessage from "../models/OutOfTicketMessages";
 import Translation from "../models/Translation";
 import Wavoip from "../models/Wavoip";
 
-const dbConfig = require("../config/database");
+import dbConfig from "../config/database";
 
 const sequelize = new Sequelize(dbConfig);
 
@@ -93,6 +94,7 @@ const models = [
   BaileysSessionContact,
   CampaignShipping,
   Announcement,
+  AnnouncementRead,
   Chat,
   ChatUser,
   ChatMessage,
